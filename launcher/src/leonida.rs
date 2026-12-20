@@ -79,8 +79,11 @@ pub fn instalar(mods: &Path, jogo_aberto: impl Fn() -> Result<bool, String>) -> 
     if !dll.starts_with(b"MZ") || sha256_hex(&dll) != v.sha256.to_ascii_lowercase() {
         return Err("O arquivo baixado não é o que o release assinado diz. Nada foi trocado.".into());
     }
-    if jogo_aberto()? {
-        return Err("O jogo abriu durante o download. Feche o jogo e abra o launcher de novo; nada foi trocado.".into());
+    if atual.is_some() && jogo_aberto()? {
+        // LEONIDA 20/12: com o jogo aberto o INSTALAR segue (como o FasterMP), mas a
+        // DLL que o jogo carregou só é trocada com ele fechado.
+        crate::say!("Programa do Leonida RP {} baixado e conferido; entra quando você apertar JOGAR ou INSTALAR com o jogo fechado.", v.versao);
+        return Ok(());
     }
     if let Some(antes) = atual {
         // Fora da lista de DLLs que o FasterMP carrega (só *.dll).

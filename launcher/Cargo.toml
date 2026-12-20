@@ -26,7 +26,7 @@ tempfile = "3.27"
 ureq = { version = "3.6", default-features = false, features = ["rustls"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Console", "Win32_UI_Controls_Dialogs"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Console", "Win32_System_LibraryLoader", "Win32_UI_Controls_Dialogs"] }
 eframe = { version = "=0.38.0", default-features = false, features = ["glow", "default_fonts"] }
 
 [lints.rust]
