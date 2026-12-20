@@ -1,7 +1,10 @@
 //! The launcher's window: started with no options (a double click). Finds the
 //! runners, shows what FasterMP will do with each, and runs the same steps as the
-//! console (`act`) on a worker thread. The look is our own 80s neon sunset,
-//! drawn with shapes: no pictures, fonts or names from any game.
+//! console (`act`) on a worker thread.
+//!
+//! LEONIDA 20/12: o visual é o do site (leonidarp.com.br): a arte da capa ao fundo, o logo,
+//! pêssego sobre quase preto, cantos retos, Anton e Inter (`launcher/arte/`, as mesmas
+//! do site; fontes sob a SIL Open Font License, ver `arte/LICENCAS.txt`).
 
 use crate::{
     Act, Americas, Installed, Profile, act, describe, discover, env_path, installed, json,
@@ -10,7 +13,7 @@ use crate::{
     save_profile,
 };
 use eframe::egui::{
-    self, Align2, Color32, FontId, Mesh, Painter, Pos2, Rect, Response, Sense, Shape, Stroke,
+    self, Align2, Color32, FontId, Mesh, Painter, Rect, Response, Sense, Shape, Stroke,
     StrokeKind, Ui, UiBuilder, pos2, vec2,
 };
 use std::{
@@ -20,21 +23,80 @@ use std::{
     time::Instant,
 };
 
-// The palette: night, magenta, sunset, neon.
-const NIGHT: Color32 = Color32::from_rgb(0x12, 0x03, 0x24);
-const DUSK: Color32 = Color32::from_rgb(0x3d, 0x0a, 0x5c);
-const MAGENTA: Color32 = Color32::from_rgb(0xa3, 0x19, 0x5b);
-const SUNSET: Color32 = Color32::from_rgb(0xff, 0x7a, 0x59);
-const GROUND: Color32 = Color32::from_rgb(0x0c, 0x01, 0x1c);
-const PINK: Color32 = Color32::from_rgb(0xff, 0x2e, 0x93);
-const CYAN: Color32 = Color32::from_rgb(0x2e, 0xf2, 0xff);
-const SUN_TOP: Color32 = Color32::from_rgb(0xff, 0xe0, 0x5a);
-const SUN_LOW: Color32 = Color32::from_rgb(0xff, 0x3d, 0x8b);
-const SHADE: Color32 = Color32::from_rgb(0x09, 0x00, 0x14);
-const GREEN: Color32 = Color32::from_rgb(0x5d, 0xff, 0x9c);
-const AMBER: Color32 = Color32::from_rgb(0xff, 0xc2, 0x4d);
-const RED: Color32 = Color32::from_rgb(0xff, 0x55, 0x66);
-const DIM: Color32 = Color32::from_rgb(0xb9, 0xa8, 0xd6);
+// LEONIDA 20/12: a paleta do site: fundo quase preto, creme, pêssego.
+const BG: Color32 = Color32::from_rgb(0x10, 0x11, 0x17);
+const CREAM: Color32 = Color32::from_rgb(0xfa, 0xf2, 0xe6);
+const ACCENT: Color32 = Color32::from_rgb(0xff, 0xa7, 0x6d);
+const ACCENT_HOT: Color32 = Color32::from_rgb(0xff, 0xc3, 0x98);
+const ROSE: Color32 = Color32::from_rgb(0xf9, 0x62, 0x8f);
+const INK: Color32 = Color32::from_rgb(0x1a, 0x11, 0x15);
+const GREEN: Color32 = Color32::from_rgb(0x7d, 0xe3, 0xa0);
+const AMBER: Color32 = Color32::from_rgb(0xff, 0xc9, 0x6b);
+const RED: Color32 = Color32::from_rgb(0xff, 0x6b, 0x6b);
+const DIM: Color32 = Color32::from_rgb(0xb1, 0xad, 0xb4);
+
+const ANTON: &[u8] = include_bytes!("../arte/Anton-Regular.ttf");
+const INTER: &[u8] = include_bytes!("../arte/Inter-Regular.ttf");
+const INTER_FORTE: &[u8] = include_bytes!("../arte/Inter-Bold.ttf");
+const CAPA: &[u8] = include_bytes!("../arte/capa.jpg");
+const LOGO: &[u8] = include_bytes!("../arte/logo.png");
+const ICONE: &[u8] = include_bytes!("../arte/icone.png");
+
+/// As imagens da janela, já na placa de vídeo.
+struct Arte {
+    capa: egui::TextureHandle,
+    logo: egui::TextureHandle,
+}
+
+fn pixels(bytes: &[u8]) -> Option<([usize; 2], Vec<u8>)> {
+    let im = image::load_from_memory(bytes).ok()?.to_rgba8();
+    Some(([im.width() as usize, im.height() as usize], im.into_raw()))
+}
+
+impl Arte {
+    /// Sem alguma imagem a janela abre do mesmo jeito, só com o fundo liso.
+    fn carregar(ctx: &egui::Context) -> Option<Arte> {
+        let textura = |nome: &str, bytes: &[u8]| {
+            let (tamanho, rgba) = pixels(bytes)?;
+            Some(ctx.load_texture(
+                nome,
+                egui::ColorImage::from_rgba_unmultiplied(tamanho, &rgba),
+                egui::TextureOptions::LINEAR,
+            ))
+        };
+        Some(Arte { capa: textura("capa", CAPA)?, logo: textura("logo", LOGO)? })
+    }
+}
+
+/// Inter no texto, Anton nos títulos; as fontes do egui ficam de reserva (letras que as
+/// nossas não têm, e a de largura fixa do registro).
+fn fontes(ctx: &egui::Context) {
+    use egui::{FontData, FontDefinitions, FontFamily};
+    let mut f = FontDefinitions::default();
+    for (nome, bytes) in [("anton", ANTON), ("inter", INTER), ("inter-forte", INTER_FORTE)] {
+        f.font_data.insert(nome.to_owned(), std::sync::Arc::new(FontData::from_static(bytes)));
+    }
+    let reserva = f.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
+    f.families.entry(FontFamily::Proportional).or_default().insert(0, "inter".to_owned());
+    for nome in ["anton", "inter-forte"] {
+        let mut lista = vec![nome.to_owned()];
+        lista.extend(reserva.iter().cloned());
+        f.families.insert(FontFamily::Name(nome.into()), lista);
+    }
+    ctx.set_fonts(f);
+}
+
+fn anton(size: f32) -> FontId {
+    FontId::new(size, egui::FontFamily::Name("anton".into()))
+}
+
+fn forte(size: f32) -> FontId {
+    FontId::new(size, egui::FontFamily::Name("inter-forte".into()))
+}
+
+fn linha() -> Color32 {
+    Color32::from_white_alpha(31)
+}
 
 struct Row {
     found: Found,
@@ -64,6 +126,7 @@ struct App {
     shown: Option<Result<Shown, String>>,
     started: Instant,
     close_at: Option<Instant>,
+    arte: Option<Arte>,
 }
 
 /// What the chosen runner's plan says, for the window.
@@ -117,20 +180,32 @@ pub fn run() -> ExitCode {
         shown: None,
         started: Instant::now(),
         close_at: None,
+        arte: None,
     };
     app.scan();
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title("Launcher Leonida RP")
-            .with_inner_size([980.0, 640.0])
-            .with_min_inner_size([900.0, 600.0]),
+        viewport: {
+            let v = egui::ViewportBuilder::default()
+                .with_title("Launcher Leonida RP")
+                .with_inner_size([980.0, 640.0])
+                .with_min_inner_size([900.0, 600.0]);
+            match pixels(ICONE) {
+                Some(([w, h], rgba)) => v.with_icon(egui::IconData { rgba, width: w as u32, height: h as u32 }),
+                None => v,
+            }
+        },
         ..Default::default()
     };
     match eframe::run_native(
         "Launcher Leonida RP",
         options,
         Box::new(|cc| {
-            cc.egui_ctx.set_visuals(egui::Visuals::dark());
+            let mut visual = egui::Visuals::dark();
+            visual.selection.bg_fill = ACCENT.gamma_multiply(0.35);
+            visual.widgets.hovered.bg_stroke = Stroke::new(1.0, ACCENT);
+            cc.egui_ctx.set_visuals(visual);
+            fontes(&cc.egui_ctx);
+            app.arte = Arte::carregar(&cc.egui_ctx);
             Ok(Box::new(app))
         }),
     ) {
@@ -269,7 +344,7 @@ impl App {
 
     fn take_messages(&mut self, ctx: &egui::Context) {
         while let Ok(line) = self.lines_rx.try_recv() {
-            self.lines.extend(line.lines().map(str::to_owned));
+            self.lines.extend(line.lines().map(traduz));
         }
         while let Ok(msg) = self.rx.try_recv() {
             match msg {
@@ -316,7 +391,7 @@ impl App {
                             "Tudo instalado. Jogue por aqui ou pelo seu launcher de sempre.".into(),
                         ),
                         Ok(()) => (true, "Aberta.".into()),
-                        Err(e) => (false, e),
+                        Err(e) => (false, traduz(&e)),
                     });
                     self.refresh();
                 }
@@ -340,16 +415,21 @@ impl eframe::App for App {
         let t = self.started.elapsed().as_secs_f32();
         let full = ui.max_rect();
         let painter = ui.painter().clone();
-        backdrop(&painter, full, t);
-        title(&painter, full);
+        backdrop(&painter, full, self.arte.as_ref());
+        title(&painter, full, self.arte.as_ref());
 
         let card = Rect::from_min_size(
             full.min + vec2(28.0, 118.0),
             vec2((full.width() * 0.58).min(620.0), full.height() - 146.0),
         );
-        glow_rect(&painter, card, 12.0, PINK, 0.35);
-        painter.rect_filled(card, 12.0, Color32::from_rgba_unmultiplied(10, 2, 26, 226));
-        painter.rect_stroke(card, 12.0, Stroke::new(1.5, PINK), StrokeKind::Inside);
+        painter.rect_filled(card, 3.0, Color32::from_rgba_unmultiplied(16, 17, 23, 236));
+        painter.rect_stroke(card, 3.0, Stroke::new(1.0, linha()), StrokeKind::Inside);
+        // O fio do degradê do título do site, no alto do cartão.
+        hgrad(
+            &painter,
+            Rect::from_min_size(card.min, vec2(card.width(), 2.0)),
+            &[(0.0, Color32::from_rgb(0xff, 0xd2, 0x9a)), (0.5, ACCENT), (1.0, ROSE)],
+        );
         let inner = card.shrink(18.0);
         ui.scope_builder(UiBuilder::new().max_rect(inner), |ui| self.card(ui, t));
         ctx.request_repaint_after(std::time::Duration::from_millis(33));
@@ -360,7 +440,12 @@ impl App {
     fn card(&mut self, ui: &mut Ui, t: f32) {
         let w = ui.available_width();
         ui.horizontal(|ui| {
-            label(ui, "SEUS PROGRAMAS DO JOGO", 15.0, CYAN);
+            let (fio, _) = ui.allocate_exact_size(vec2(26.0, 16.0), Sense::hover());
+            ui.painter().line_segment(
+                [pos2(fio.left(), fio.center().y), pos2(fio.right(), fio.center().y)],
+                Stroke::new(1.0, ACCENT),
+            );
+            label_forte(ui, &spaced("PROGRAMAS DO JOGO"), 11.0, ACCENT);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if small_button(ui, "Procurar de novo").clicked() && !self.scanning {
                     self.scan();
@@ -423,10 +508,10 @@ impl App {
         match self.shown.clone() {
             Some(Ok(s)) => {
                 ui.horizontal(|ui| {
-                    label(ui, "GAME", 12.0, CYAN);
+                    label_forte(ui, "JOGO", 11.0, ACCENT);
                     label(ui, &short(&s.game, 62), 12.0, DIM);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if small_button(ui, "Change").clicked()
+                        if small_button(ui, "Trocar").clicked()
                             && let Some(g) = pick_file("Escolha o game_scarlett_master.exe")
                         {
                             self.profile.game = Some(g);
@@ -435,7 +520,7 @@ impl App {
                     });
                 });
                 ui.horizontal(|ui| {
-                    label(ui, "FASTERMP", 12.0, CYAN);
+                    label_forte(ui, "FASTERMP", 11.0, ACCENT);
                     label(ui, &short(&s.folder, 50), 12.0, DIM);
                     let (text, color) = match s.installed {
                         Installed::Yes => ("instalado".to_owned(), GREEN),
@@ -506,7 +591,8 @@ impl App {
             pos2(rest.right(), buttons_y - 12.0),
         );
         let p = ui.painter();
-        p.rect_filled(log_rect, 6.0, Color32::from_rgba_unmultiplied(0, 0, 0, 120));
+        p.rect_filled(log_rect, 2.0, Color32::from_rgba_unmultiplied(0, 0, 0, 105));
+        p.rect_stroke(log_rect, 2.0, Stroke::new(1.0, linha()), StrokeKind::Inside);
         let mut y = log_rect.bottom() - 6.0;
         let status = self.status.clone();
         if let Some((ok, text)) = &status {
@@ -535,7 +621,7 @@ impl App {
                 Align2::LEFT_TOP,
                 cut_end(line, 82),
                 FontId::monospace(11.0),
-                Color32::from_rgb(0x9f, 0xe8, 0xf2),
+                Color32::from_rgb(0xcf, 0xc8, 0xbd),
             );
         }
         if let Some(busy) = self.busy {
@@ -572,13 +658,13 @@ impl App {
             pos2(install.right() + 12.0, buttons_y + 4.0),
             pos2(rest.right(), buttons_y + 46.0),
         );
-        if neon_button(ui, play, "JOGAR", PINK, true, can_start, t).clicked() {
+        if botao(ui, play, "JOGAR", Botao::Cheio, can_start).clicked() {
             self.start(Act::Play);
         }
-        if neon_button(ui, install, "SÓ INSTALAR", CYAN, false, ready, t).clicked() {
+        if botao(ui, install, "SÓ INSTALAR", Botao::Vazado, ready).clicked() {
             self.start(Act::Install);
         }
-        if neon_button(ui, mods, "PASTA DE MODS", DIM, false, ready, t).clicked() {
+        if botao(ui, mods, "PASTA DE MODS", Botao::Discreto, ready).clicked() {
             self.start(Act::OpenMods);
         }
     }
@@ -590,15 +676,16 @@ fn label(ui: &mut Ui, text: &str, size: f32, color: Color32) -> Response {
     ui.label(egui::RichText::new(text).size(size).color(color))
 }
 
+fn label_forte(ui: &mut Ui, text: &str, size: f32, color: Color32) -> Response {
+    ui.label(egui::RichText::new(text).font(forte(size)).color(color))
+}
+
 fn small_button(ui: &mut Ui, text: &str) -> Response {
     ui.add(
-        egui::Button::new(egui::RichText::new(text).size(12.5).color(CYAN))
-            .fill(Color32::from_rgba_unmultiplied(46, 242, 255, 18))
-            .stroke(Stroke::new(
-                1.0,
-                Color32::from_rgba_unmultiplied(46, 242, 255, 120),
-            ))
-            .corner_radius(6.0),
+        egui::Button::new(egui::RichText::new(text).size(12.0).color(CREAM))
+            .fill(Color32::from_white_alpha(10))
+            .stroke(Stroke::new(1.0, Color32::from_white_alpha(72)))
+            .corner_radius(2.0),
     )
 }
 
@@ -612,33 +699,41 @@ fn chip(f: &Result<Family, String>) -> (&'static str, Color32) {
     }
 }
 
+/// De onde o programa veio, como `runners` e `discover` dizem (em inglês), em português.
+fn de_onde(from: &str) -> &str {
+    match from {
+        "the VODKA launcher" => "do launcher do VODKA",
+        "picked by you" => "escolhido por você",
+        "your last choice" => "sua última escolha",
+        "beside this launcher" => "ao lado deste launcher",
+        "next to this launcher's folder" => "perto da pasta deste launcher",
+        outro => outro,
+    }
+}
+
 fn runner_row(ui: &mut Ui, w: f32, row: &Row, selected: bool) -> Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(w, 50.0), Sense::click());
     let p = ui.painter();
     let fill = if selected {
-        Color32::from_rgba_unmultiplied(255, 46, 147, 46)
+        ACCENT.gamma_multiply(0.11)
     } else if resp.hovered() {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 14)
+        Color32::from_white_alpha(14)
     } else {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 6)
+        Color32::from_white_alpha(6)
     };
-    p.rect_filled(rect, 8.0, fill);
+    p.rect_filled(rect, 2.0, fill);
     if selected {
-        p.rect_stroke(rect, 8.0, Stroke::new(1.5, PINK), StrokeKind::Inside);
+        p.rect_stroke(rect, 2.0, Stroke::new(1.0, ACCENT), StrokeKind::Inside);
+        // A marca de escolhido: uma faixa na borda esquerda.
+        p.rect_filled(Rect::from_min_size(rect.min, vec2(3.0, rect.height())), 0.0, ACCENT);
     }
     let name = row.family.as_ref().map_or("Programa desconhecido", |f| f.name());
-    let x = rect.left() + 12.0;
-    p.text(
-        pos2(x, rect.top() + 7.0),
-        Align2::LEFT_TOP,
-        name,
-        FontId::proportional(15.5),
-        Color32::WHITE,
-    );
+    let x = rect.left() + 14.0;
+    p.text(pos2(x, rect.top() + 7.0), Align2::LEFT_TOP, name, forte(15.5), CREAM);
     let sub = format!(
         "{}   ·   {}",
         short_str(&row.found.exe.to_string_lossy(), 58),
-        row.found.from
+        de_onde(&row.found.from)
     );
     p.text(
         pos2(x, rect.top() + 29.0),
@@ -648,110 +743,69 @@ fn runner_row(ui: &mut Ui, w: f32, row: &Row, selected: bool) -> Response {
         DIM,
     );
     let (text, color) = chip(&row.family);
-    let galley = p.layout_no_wrap(text.into(), FontId::proportional(11.0), color);
+    let galley = p.layout_no_wrap(spaced(text), forte(10.0), color);
     let chip = Rect::from_min_size(
-        pos2(rect.right() - galley.size().x - 26.0, rect.top() + 8.0),
-        galley.size() + vec2(14.0, 6.0),
+        pos2(rect.right() - galley.size().x - 26.0, rect.top() + 9.0),
+        galley.size() + vec2(14.0, 8.0),
     );
-    p.rect_filled(chip, 9.0, color.gamma_multiply(0.16));
-    p.rect_stroke(chip, 9.0, Stroke::new(1.0, color), StrokeKind::Inside);
-    p.galley(chip.min + vec2(7.0, 3.0), galley, color);
+    p.rect_filled(chip, 2.0, color.gamma_multiply(0.12));
+    p.rect_stroke(chip, 2.0, Stroke::new(1.0, color.gamma_multiply(0.8)), StrokeKind::Inside);
+    p.galley(chip.min + vec2(7.0, 4.0), galley, color);
     ui.add_space(4.0);
     resp
 }
 
-fn neon_button(
-    ui: &mut Ui,
-    rect: Rect,
-    text: &str,
-    color: Color32,
-    filled: bool,
-    enabled: bool,
-    t: f32,
-) -> Response {
+/// Os três botões do site: o cheio (pêssego), o vazado (borda clara) e um vazado discreto.
+#[derive(Clone, Copy, PartialEq)]
+enum Botao {
+    Cheio,
+    Vazado,
+    Discreto,
+}
+
+fn botao(ui: &mut Ui, rect: Rect, text: &str, tipo: Botao, enabled: bool) -> Response {
     let resp = ui.interact(
         rect,
-        egui::Id::unique(("sixm-button", text)),
-        if enabled {
-            Sense::click()
-        } else {
-            Sense::hover()
-        },
+        egui::Id::unique(("leonida-botao", text)),
+        if enabled { Sense::click() } else { Sense::hover() },
     );
     let p = ui.painter();
-    let color = if enabled {
-        color
-    } else {
-        color.gamma_multiply(0.35)
-    };
-    let pulse = if enabled && filled {
-        0.75 + 0.25 * (t * 2.2).sin()
-    } else {
-        0.5
-    };
     let hot = enabled && resp.hovered();
-    glow_rect(p, rect, 10.0, color, if hot { 0.9 } else { pulse * 0.6 });
-    if filled {
-        p.rect_filled(
-            rect,
-            10.0,
-            mix(
-                color,
-                Color32::from_rgb(0xb3, 0x12, 0x6b),
-                if hot { 0.1 } else { 0.35 },
-            ),
-        );
-        let shine = Rect::from_min_max(
-            rect.min + vec2(3.0, 3.0),
-            pos2(rect.right() - 3.0, rect.center().y),
-        );
-        p.rect_filled(
-            shine,
-            egui::CornerRadius {
-                nw: 8,
-                ne: 8,
-                sw: 2,
-                se: 2,
-            },
-            Color32::from_rgba_unmultiplied(255, 255, 255, 28),
-        );
-    } else {
-        p.rect_filled(rect, 10.0, Color32::from_rgba_unmultiplied(8, 0, 20, 200));
-    }
-    p.rect_stroke(rect, 10.0, Stroke::new(2.0, color), StrokeKind::Inside);
-    let text_color = if filled { Color32::WHITE } else { color };
-    let size = if filled { 24.0 } else { 14.0 };
-    // A little weight: the same letters twice, a pixel apart.
-    for dx in [0.0, 0.8] {
-        p.text(
-            rect.center() + vec2(dx, 0.0),
-            Align2::CENTER_CENTER,
-            spaced(text),
-            FontId::proportional(size),
-            text_color,
-        );
+    // Sobe dois pontos ao passar o mouse, como no site.
+    let rect = if hot { rect.translate(vec2(0.0, -2.0)) } else { rect };
+    match tipo {
+        Botao::Cheio => {
+            let fundo = if hot { ACCENT_HOT } else { ACCENT };
+            let (fundo, tinta) = if enabled { (fundo, INK) } else { (fundo.gamma_multiply(0.28), INK.gamma_multiply(0.85)) };
+            p.rect_filled(rect, 2.0, fundo);
+            p.text(
+                rect.center() + vec2(0.0, 1.0),
+                Align2::CENTER_CENTER,
+                spaced(text),
+                anton(27.0),
+                tinta,
+            );
+        }
+        Botao::Vazado | Botao::Discreto => {
+            let claro = tipo == Botao::Vazado;
+            let (borda, tinta) = match (enabled, claro) {
+                (true, true) => (Color32::from_white_alpha(if hot { 160 } else { 97 }), CREAM),
+                (true, false) => (Color32::from_white_alpha(if hot { 110 } else { 48 }), DIM),
+                (false, _) => (Color32::from_white_alpha(26), DIM.gamma_multiply(0.45)),
+            };
+            p.rect_filled(
+                rect,
+                2.0,
+                if hot { Color32::from_white_alpha(22) } else { Color32::from_rgba_unmultiplied(15, 15, 23, 110) },
+            );
+            p.rect_stroke(rect, 2.0, Stroke::new(1.0, borda), StrokeKind::Inside);
+            p.text(rect.center(), Align2::CENTER_CENTER, spaced(text), forte(12.0), tinta);
+        }
     }
     resp
 }
 
 // ---- drawing ----
-
-fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
-    let t = t.clamp(0.0, 1.0);
-    let l = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
-    Color32::from_rgb(l(a.r(), b.r()), l(a.g(), b.g()), l(a.b(), b.b()))
-}
-
-/// The sky's colour at height `f` (0 top, 1 the horizon).
-fn sky(f: f32) -> Color32 {
-    if f < 0.45 {
-        mix(NIGHT, DUSK, f / 0.45)
-    } else if f < 0.8 {
-        mix(DUSK, MAGENTA, (f - 0.45) / 0.35)
-    } else {
-        mix(MAGENTA, SUNSET, (f - 0.8) / 0.2)
-    }
-}
 
 fn vgrad(p: &Painter, r: Rect, top: Color32, bottom: Color32) {
     let mut m = Mesh::default();
@@ -764,222 +818,137 @@ fn vgrad(p: &Painter, r: Rect, top: Color32, bottom: Color32) {
     p.add(Shape::mesh(m));
 }
 
-fn glow_rect(p: &Painter, r: Rect, round: f32, color: Color32, strength: f32) {
-    for i in 1..=6 {
-        let a = (strength * 46.0 / i as f32) as u8;
-        let grow = i as f32 * 2.5;
-        p.rect_stroke(
-            r.expand(grow),
-            round + grow,
-            Stroke::new(2.5, color.gamma_multiply(a as f32 / 255.0)),
-            StrokeKind::Middle,
-        );
-    }
-}
-
-fn backdrop(p: &Painter, r: Rect, t: f32) {
-    let horizon = r.top() + r.height() * 0.70;
-    // Sky, in bands so the colours follow `sky`.
-    let bands = 24;
-    for i in 0..bands {
-        let f0 = i as f32 / bands as f32;
-        let f1 = (i + 1) as f32 / bands as f32;
-        let band = Rect::from_min_max(
-            pos2(r.left(), r.top() + (horizon - r.top()) * f0),
-            pos2(r.right(), r.top() + (horizon - r.top()) * f1 + 0.5),
-        );
-        vgrad(p, band, sky(f0), sky(f1));
-    }
-    // Stars, twinkling, in the upper sky.
-    let mut seed = 0x9e37_79b9u32;
-    let mut rnd = || {
-        seed ^= seed << 13;
-        seed ^= seed >> 17;
-        seed ^= seed << 5;
-        seed as f32 / u32::MAX as f32
-    };
-    for _ in 0..70 {
-        let (x, y, ph) = (rnd(), rnd() * 0.42, rnd() * std::f32::consts::TAU);
-        let a = 0.35 + 0.35 * (t * 1.7 + ph).sin();
-        p.circle_filled(
-            pos2(r.left() + x * r.width(), r.top() + y * (horizon - r.top())),
-            1.1,
-            Color32::WHITE.gamma_multiply(a),
-        );
-    }
-    // The sun, low on the right, with a glow and stripes.
-    let c = pos2(r.left() + r.width() * 0.80, horizon - 34.0);
-    let rad = r.height() * 0.24;
-    for i in (1..=8).rev() {
-        p.circle_filled(c, rad + i as f32 * 9.0, SUN_LOW.gamma_multiply(0.035));
-    }
+/// Uma faixa com degradê na horizontal: `stops` são (posição de 0 a 1, cor).
+fn hgrad(p: &Painter, r: Rect, stops: &[(f32, Color32)]) {
     let mut m = Mesh::default();
-    m.colored_vertex(c, mix(SUN_TOP, SUN_LOW, 0.5));
-    let steps = 96;
-    for i in 0..=steps {
-        let a = i as f32 / steps as f32 * std::f32::consts::TAU;
-        let mut q = c + vec2(a.cos(), a.sin()) * rad;
-        q.y = q.y.min(horizon);
-        let f = ((q.y - (c.y - rad)) / (2.0 * rad)).clamp(0.0, 1.0);
-        m.colored_vertex(q, mix(SUN_TOP, SUN_LOW, f));
-        if i > 0 {
-            m.add_triangle(0, i, i + 1);
-        }
+    for (f, c) in stops {
+        let x = r.left() + r.width() * f;
+        m.colored_vertex(pos2(x, r.top()), *c);
+        m.colored_vertex(pos2(x, r.bottom()), *c);
+    }
+    for i in 0..stops.len().saturating_sub(1) as u32 {
+        let a = i * 2;
+        m.add_triangle(a, a + 1, a + 2);
+        m.add_triangle(a + 1, a + 3, a + 2);
     }
     p.add(Shape::mesh(m));
-    // Stripes cut into the sun's lower half, thicker toward the horizon.
-    let mut y = c.y - rad * 0.35;
-    let mut k = 0;
-    while y < horizon {
-        let h = 2.0 + k as f32 * 1.3;
-        let f = (y - r.top()) / (horizon - r.top());
-        p.rect_filled(
-            Rect::from_min_max(
-                pos2(c.x - rad - 2.0, y),
-                pos2(c.x + rad + 2.0, (y + h).min(horizon)),
-            ),
-            0.0,
-            sky(f),
-        );
-        y += h + (12.0 - k as f32 * 0.7).max(4.0);
-        k += 1;
-    }
-    // Ground with a moving grid, toward the sun.
-    let ground = Rect::from_min_max(pos2(r.left(), horizon), r.max);
-    vgrad(p, ground, Color32::from_rgb(0x2a, 0x05, 0x3d), GROUND);
-    p.line_segment(
-        [pos2(r.left(), horizon), pos2(r.right(), horizon)],
-        Stroke::new(2.0, PINK),
-    );
-    let depth = r.bottom() - horizon;
-    let scroll = (t * 0.35).fract();
-    for i in 0..14 {
-        let z = (i as f32 + scroll) / 14.0;
-        let yy = horizon + depth * z * z;
-        p.line_segment(
-            [pos2(r.left(), yy), pos2(r.right(), yy)],
-            Stroke::new(1.2, PINK.gamma_multiply(0.15 + 0.6 * z)),
-        );
-    }
-    for i in -18..=18 {
-        let x_far = c.x + i as f32 * 18.0;
-        let x_near = c.x + i as f32 * 150.0;
-        p.line_segment(
-            [pos2(x_far, horizon), pos2(x_near, r.bottom())],
-            Stroke::new(1.2, CYAN.gamma_multiply(0.38)),
-        );
-    }
-    // Palms in front: one tall on the right edge, one leaning by the sun.
-    palm(
-        p,
-        pos2(r.right() - 40.0, r.bottom() + 6.0),
-        r.height() * 0.78,
-        -0.22,
-        t,
-    );
-    palm(
-        p,
-        pos2(r.left() + r.width() * 0.66, r.bottom() + 6.0),
-        r.height() * 0.52,
-        0.28,
-        t + 1.3,
-    );
 }
 
-/// A palm's silhouette: a curved trunk and drooping fronds of tapering strokes.
-fn palm(p: &Painter, base: Pos2, height: f32, lean: f32, t: f32) {
-    let top = base + vec2(lean * height, -height);
-    let bend = base + vec2(lean * height * 0.15, -height * 0.55);
-    let point = |s: f32| {
-        let a = base.lerp(bend, s);
-        let b = bend.lerp(top, s);
-        a.lerp(b, s)
-    };
-    let n = 18;
-    for i in 0..n {
-        let s0 = i as f32 / n as f32;
-        let s1 = (i + 1) as f32 / n as f32;
-        let w = 15.0 - 9.0 * s0;
-        p.line_segment([point(s0), point(s1)], Stroke::new(w, SHADE));
-        // Rings on the trunk.
-        if i % 2 == 0 {
-            let q = point(s0);
-            p.line_segment(
-                [q + vec2(-w * 0.5, 0.0), q + vec2(w * 0.5, -1.5)],
-                Stroke::new(1.0, Color32::from_rgb(0x1d, 0x04, 0x30)),
+/// O fundo: a arte da capa do site cobrindo a janela, escurecida do lado do cartão.
+fn backdrop(p: &Painter, r: Rect, arte: Option<&Arte>) {
+    p.rect_filled(r, 0.0, BG);
+    if let Some(a) = arte {
+        let [iw, ih] = a.capa.resolution();
+        let (iw, ih) = (iw as f32, ih as f32);
+        let s = (r.width() / iw).max(r.height() / ih);
+        let (uw, uh) = (r.width() / (iw * s), r.height() / (ih * s));
+        // Presa à esquerda e ao alto: o que sobra da arte fica à direita do cartão.
+        p.image(
+            a.capa.id(),
+            r,
+            Rect::from_min_size(pos2(0.0, (1.0 - uh) * 0.2), vec2(uw, uh)),
+            Color32::WHITE,
+        );
+    }
+    let sombra = |a: f32| Color32::from_rgba_unmultiplied(12, 11, 18, (a * 255.0) as u8);
+    hgrad(
+        p,
+        r,
+        &[
+            (0.0, sombra(0.97)),
+            (0.44, sombra(0.93)),
+            (0.62, sombra(0.60)),
+            (0.80, sombra(0.10)),
+            (1.0, sombra(0.04)),
+        ],
+    );
+    let base = Rect::from_min_max(pos2(r.left(), r.bottom() - r.height() * 0.30), r.max);
+    vgrad(p, base, Color32::TRANSPARENT, Color32::from_rgba_unmultiplied(16, 17, 23, 240));
+    let alto = Rect::from_min_max(r.min, pos2(r.right(), r.top() + 110.0));
+    vgrad(p, alto, Color32::from_rgba_unmultiplied(7, 8, 12, 150), Color32::TRANSPARENT);
+}
+
+/// O alto da janela: o logo, o selo do teste público e, no pé à direita, a nota da arte.
+fn title(p: &Painter, r: Rect, arte: Option<&Arte>) {
+    let at = pos2(r.left() + 24.0, r.top() + 8.0);
+    let x = match arte {
+        Some(a) => {
+            let logo = Rect::from_min_size(at, vec2(208.0, 104.0));
+            p.image(
+                a.logo.id(),
+                logo,
+                Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                Color32::WHITE,
             );
+            logo.right() + 20.0
         }
-    }
-    let sway = (t * 0.9).sin() * 0.04;
-    let fronds: [(f32, f32); 8] = [
-        (-2.9, 1.0),
-        (-2.5, 0.9),
-        (-2.0, 0.8),
-        (-1.4, 0.65),
-        (-0.9, 0.7),
-        (-0.5, 0.85),
-        (-0.15, 0.95),
-        (0.25, 0.9),
-    ];
-    for (angle, len) in fronds {
-        let len = len * height * 0.36;
-        let mut prev = top;
-        let segs = 14;
-        for j in 1..=segs {
-            let s = j as f32 / segs as f32;
-            // Out along the angle, then drooping.
-            let a = angle + sway;
-            let q = top + vec2(a.cos(), a.sin()) * len * s + vec2(0.0, len * 0.55 * s * s);
-            let w = 7.0 * (1.0 - s) + 1.0;
-            p.line_segment([prev, q], Stroke::new(w, SHADE));
-            // Leaflets on both sides.
-            if j % 2 == 0 && j < segs {
-                let dir = (q - prev).normalized();
-                let side = vec2(-dir.y, dir.x) * (10.0 * (1.0 - s) + 3.0);
-                p.line_segment(
-                    [q, q + side + dir * 4.0 + vec2(0.0, 5.0)],
-                    Stroke::new(2.0, SHADE),
-                );
-                p.line_segment(
-                    [q, q - side + dir * 4.0 + vec2(0.0, 5.0)],
-                    Stroke::new(2.0, SHADE),
-                );
-            }
-            prev = q;
+        None => {
+            p.text(at + vec2(6.0, 22.0), Align2::LEFT_TOP, "LEONIDA RP", anton(52.0), CREAM);
+            at.x + 268.0
         }
-    }
-    p.circle_filled(top, 6.0, SHADE);
-}
-
-fn title(p: &Painter, r: Rect) {
-    let at = pos2(r.left() + 30.0, r.top() + 22.0);
-    let font = FontId::proportional(64.0);
-    // Cyan shadow, then hot pink in a few close passes for weight.
-    for (d, c) in [
-        (vec2(5.0, 5.0), CYAN.gamma_multiply(0.85)),
-        (vec2(3.0, 3.0), CYAN.gamma_multiply(0.4)),
-    ] {
-        p.text(at + d, Align2::LEFT_TOP, "LEONIDA RP", font.clone(), c);
-    }
-    for dx in [0.0, 1.0, 2.0] {
-        p.text(
-            at + vec2(dx, 0.0),
-            Align2::LEFT_TOP,
-            "LEONIDA RP",
-            font.clone(),
-            PINK,
-        );
-    }
+    };
+    let cor = Color32::from_rgb(0xf8, 0xd1, 0xa9);
+    let galley = p.layout_no_wrap(spaced("TESTE PÚBLICO ABERTO"), forte(10.0), cor);
+    let selo = Rect::from_min_size(pos2(x, r.top() + 36.0), galley.size() + vec2(36.0, 14.0));
+    p.rect_filled(selo, 0.0, Color32::from_rgba_unmultiplied(24, 22, 28, 175));
+    p.rect_stroke(selo, 0.0, Stroke::new(1.0, Color32::from_white_alpha(37)), StrokeKind::Inside);
+    let bola = pos2(selo.left() + 13.0, selo.center().y);
+    p.circle_filled(bola, 6.5, Color32::from_rgba_unmultiplied(255, 155, 91, 50));
+    p.circle_filled(bola, 3.5, Color32::from_rgb(0xff, 0xba, 0x76));
+    p.galley(pos2(selo.left() + 25.0, selo.top() + 7.0), galley, cor);
     p.text(
-        at + vec2(4.0, 72.0),
+        pos2(x + 1.0, selo.bottom() + 10.0),
         Align2::LEFT_TOP,
-        spaced("RP BRASIL  ·  LEONIDARP.COM.BR"),
-        FontId::proportional(14.0),
-        CYAN,
+        spaced("GTA VI  ·  ROLEPLAY BRASIL"),
+        forte(10.0),
+        DIM,
+    );
+    p.text(
+        pos2(r.right() - 22.0, r.bottom() - 14.0),
+        Align2::RIGHT_BOTTOM,
+        spaced(&format!("ARTE CONCEITUAL  ·  LAUNCHER {}", env!("CARGO_PKG_VERSION"))),
+        forte(9.0),
+        DIM.gamma_multiply(0.8),
     );
 }
 
 // ---- text ----
+
+/// As linhas e os erros do FasterMP (em inglês em `main.rs`, que segue o oficial) em português,
+/// para a janela. Só troca trechos conhecidos; o resto passa como veio.
+fn traduz(s: &str) -> String {
+    const TROCAS: &[(&str, &str)] = &[
+        ("Checking the signed FasterMP release...", "Conferindo a versão assinada do FasterMP..."),
+        (" is up to date.", " está em dia."),
+        (" verified and ready.", " conferido e pronto."),
+        ("FasterMP host verified; it waits beside the old one and goes in with FasterMP at the next PLAY or INSTALL with the game closed.", "Host do FasterMP conferido; ele entra junto com o FasterMP no próximo JOGAR ou SÓ INSTALAR com o jogo fechado."),
+        ("FasterMP host verified: ", "Host do FasterMP conferido: "),
+        ("Could not start the VODKA launcher: ", "Não deu para abrir o launcher do VODKA: "),
+        ("Could not start the runner: ", "Não deu para abrir o jogo: "),
+        ("Started through the VODKA launcher (Quick Play), with your VODKA settings. Startup errors: ", "Aberto pelo launcher do VODKA (Quick Play), com as suas configurações. Erros de início em: "),
+        ("Runner started with the bundled FasterMP host. Startup errors: ", "Jogo aberto com o FasterMP. Erros de início em: "),
+        (" is still running: close the game, then press PLAY. INSTALL works with it open, but the new build only goes in at the next PLAY or INSTALL with the game closed.", " ainda está aberto: feche o jogo e aperte JOGAR. O SÓ INSTALAR funciona com ele aberto, mas a versão nova só entra no próximo JOGAR ou SÓ INSTALAR com o jogo fechado."),
+        (" is running: nothing changes in the running game. Press PLAY or INSTALL here after closing it to finish.", " está aberto: nada muda no jogo aberto. Depois de fechar, aperte JOGAR ou SÓ INSTALAR aqui para terminar."),
+        ("FasterMP is installed in this runner's mods folder.", "FasterMP instalado na pasta de mods deste programa."),
+        ("FasterMP is installed. You can start the game from your usual launcher too; press F8 in game for FasterMP.", "FasterMP instalado. Você também pode abrir o jogo pelo seu launcher de sempre; no jogo, F8 abre o FasterMP."),
+        ("FasterMP: installed where this runner loads it.", "FasterMP: instalado onde este programa carrega."),
+        ("FasterMP: not installed yet.", "FasterMP: ainda não instalado."),
+        ("Update unavailable (", "Sem atualização agora ("),
+        ("); keeping verified FasterMP build ", "); fica o FasterMP já conferido, build "),
+        ("the runner's own", "a do próprio programa"),
+        ("Runner: ", "Programa: "),
+        ("Game: ", "Jogo: "),
+        ("Save data: ", "Saves: "),
+        ("Shader cache: ", "Cache de shaders: "),
+    ];
+    let mut s = s.to_owned();
+    for (de, para) in TROCAS {
+        if s.contains(de) {
+            s = s.replace(de, para);
+        }
+    }
+    s
+}
 
 fn spaced(s: &str) -> String {
     s.chars()
@@ -1038,7 +1007,10 @@ mod tests {
         assert_eq!(cut.chars().count(), 12);
         assert_eq!(wrap("one two three", 7), vec!["one two", "three"]);
         assert_eq!(cut_end("abcdef", 4), "abc…");
-        assert_eq!(sky(0.0), NIGHT);
-        assert_eq!(mix(PINK, CYAN, 1.0), CYAN);
+        // LEONIDA 20/12: as linhas do FasterMP saem em português na janela.
+        assert_eq!(traduz("FasterMP build 196 is up to date."), "FasterMP build 196 está em dia.");
+        assert_eq!(traduz("uma linha nossa"), "uma linha nossa");
+        assert_eq!(de_onde("the VODKA launcher"), "do launcher do VODKA");
+        assert!(pixels(CAPA).is_some() && pixels(LOGO).is_some() && pixels(ICONE).is_some());
     }
 }

@@ -1,0 +1,9 @@
+Anton (https://github.com/googlefonts/AntonFont), Copyright 2020 The Anton Project Authors.
+Inter (https://github.com/rsms/inter), Copyright 2016 The Inter Project Authors.
+As duas fontes sao distribuidas sob a SIL Open Font License, Version 1.1:
+https://openfontlicense.org/open-font-license-official-text/
+Os arquivos .ttf desta pasta sao as mesmas fontes do site leonidarp.com.br; a Inter foi
+fixada nos pesos 420 (Inter-Regular.ttf) e 720 (Inter-Bold.ttf) a partir da fonte variavel.
+
+capa.jpg, logo.png e icone.png: arte e marca do Leonida RP Brasil. Nao fazem parte da
+licenca GPL-3.0 do codigo; uso so no Launcher Leonida RP.
