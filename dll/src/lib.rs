@@ -1419,7 +1419,10 @@ fn main(m: Mod) {
                         anotar(t, &format!("roupas: pagou {}; retrato com {} peça(s)", dinheiro(antes.carteira - novo.carteira), agora.len()));
                     }
                     let texto = mudanca(antes, novo);
-                    t.notify(&texto, 6000);
+                    // LEONIDA 20/12: conta de teste; para o jogador fica só no log.
+                    if cfg!(feature = "teste") {
+                        t.notify(&texto, 6000);
+                    }
                     anotar(t, &texto);
                 }
                 (None, Some(novo)) => {

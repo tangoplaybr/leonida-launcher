@@ -27,7 +27,6 @@ baixado que ainda não tem certificado de editor.
 Baixe só da página oficial:
 https://github.com/tangoplaybr/leonida-launcher/releases/latest
 
-Código-fonte (GPL-3.0): https://github.com/tangoplaybr/leonida-launcher
-Baseado no launcher do FasterMP (https://github.com/traidy2222/FasterMP).
+Feito sobre o launcher do FasterMP. Licença: veja o arquivo LICENCA.txt.
 Servidor de comunidade, sem ligação com a Rockstar Games ou a Take-Two.
 Discord: https://discord.gg/v68dunQwck  ·  Site: leonidarp.com.br
