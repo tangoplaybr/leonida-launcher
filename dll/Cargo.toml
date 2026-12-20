@@ -1,0 +1,28 @@
+﻿[package]
+name = "leonida-dinheiro"
+description = "Teste do plano 004: le a carteira e o banco do jogo e soma um valor pela funcao que o proprio jogo usa."
+version = "0.11.0"
+edition = "2024"
+# Liga com a larp-mod-api (GPL-3.0-or-later): quem recebe a DLL tem direito ao fonte.
+license = "GPL-3.0-or-later"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+# LEONIDA 19/12 (plano 010): `teste` liga o painel do F7, os pedidos por arquivo
+# (`pedido.txt`: dar item, mexer no dinheiro, armas de teste...) e o `liberar.txt`.
+# SÃ³ na DLL do dono (`cargo build --release --features teste`); a dos jogadores, que
+# vai pelo launcher, sai SEM eles: na mÃ£o de qualquer um, dariam item e arma.
+[features]
+teste = []
+
+[dependencies]
+larp-mod-api = { path = "../../FasterMP/crates/larp-mod-api" }
+
+# Sozinho, fora do workspace do FasterMP.
+[workspace]
+
+[profile.release]
+debug = false
+strip = true

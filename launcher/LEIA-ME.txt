@@ -1,0 +1,26 @@
+LAUNCHER LEONIDA RP
+===================
+
+O Launcher Leonida RP prepara o seu GTA VI para jogar no Leonida RP Brasil:
+instala o multiplayer FasterMP e o programa da cidade (Leonida RP), confere
+as assinaturas e mantém os dois atualizados.
+
+1. Extraia este zip (botão direito, "Extrair tudo") e abra a pasta extraída.
+2. Feche o jogo e o programa que abre o jogo, se estiverem abertos.
+3. Abra "Launcher Leonida RP.exe". Ele procura neste PC o programa que abre
+   o seu jogo (LarpCity, VODKA e outros). Escolha o seu e aperte JOGAR.
+   Se não achar, aperte "+ Adicionar" e escolha o programa.
+4. No jogo, aperte F8, escolha Leonida RP Brasil e entre. Na primeira vez,
+   ligue a sua conta ao Discord com o código que aparece na tela.
+
+Jogue sempre pelo launcher: é ele que atualiza o programa da cidade. Sem o
+programa, o servidor não deixa entrar.
+
+O Windows pode avisar na primeira vez, porque o launcher ainda não tem
+certificado de editor. Baixe só da página oficial:
+https://github.com/tangoplaybr/leonida-launcher/releases/latest
+
+Código-fonte (GPL-3.0): https://github.com/tangoplaybr/leonida-launcher
+Baseado no launcher do FasterMP (https://github.com/traidy2222/FasterMP).
+Servidor de comunidade, sem ligação com a Rockstar Games ou a Take-Two.
+Discord: https://discord.gg/v68dunQwck  ·  Site: leonidarp.com.br

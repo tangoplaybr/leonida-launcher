@@ -1,0 +1,40 @@
+# Launcher Leonida RP: cópia do launcher oficial do FasterMP (apps/sixm-launcher,
+# GPL-3.0-or-later), que além do FasterMP instala e atualiza o programa do Leonida RP
+# (mods/leonida-dinheiro) a partir dos releases assinados do nosso GitHub.
+[package]
+name = "leonida-launcher"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+license = "GPL-3.0-or-later"
+publish = false
+
+[[bin]]
+name = "leonida-launcher"
+path = "src/main.rs"
+
+# Só para nós: gera a chave de release e assina o leonida.json (ferramentas/publicar_dll.ps1).
+[[bin]]
+name = "leonida-assinar"
+path = "src/bin/leonida-assinar.rs"
+
+[dependencies]
+larp-net = { path = "../../FasterMP/crates/larp-net" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3.27"
+ureq = { version = "3.6", default-features = false, features = ["rustls"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Console", "Win32_UI_Controls_Dialogs"] }
+eframe = { version = "=0.38.0", default-features = false, features = ["glow", "default_fonts"] }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+
+[profile.release]
+strip = true
+
+# Sozinho, fora do workspace do FasterMP.
+[workspace]
