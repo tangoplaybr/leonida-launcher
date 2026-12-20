@@ -1452,8 +1452,10 @@ fn main(m: Mod) {
                 Ok(Some(s)) => {
                     // LEONIDA 20/12 (plano 013): o servidor mandou pôr estas armas na mão.
                     for arma in &s.armas {
-                        anotar(t, &format!("armas: o servidor pediu {arma:08x}"));
-                        fila_armas.uma(*arma);
+                        // LEONIDA 20/12: a mesma já na fila não entra duas vezes; a hora do pedido diz
+                        // se é escolha no inventário (pode guardar outra para caber) ou a volta ao entrar.
+                        let nova = fila_armas.pedida(*arma, t.seconds());
+                        anotar(t, &format!("armas: o servidor pediu {arma:08x}{}", if nova { "" } else { " (já na fila)" }));
                     }
                     if s.personagem != servidor_personagem {
                         anotar(t, &format!("dinheiro: servidor: {} com carteira {} e banco {}", s.personagem, dinheiro(s.carteira), dinheiro(s.banco)));
