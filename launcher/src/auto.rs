@@ -120,7 +120,16 @@ pub fn trocar_se_pronto(reabrir: bool) -> bool {
     if !reabrir {
         return false;
     }
-    match std::process::Command::new(&exe).env(VEIO_DE, env!("CARGO_PKG_VERSION")).spawn() {
+    // Saídas nulas: com dois cliques o launcher já soltou o console, e herdá-lo faz o
+    // Windows recusar o programa novo (ver o Quick Play em main.rs).
+    use std::process::Stdio;
+    let novo = std::process::Command::new(&exe)
+        .env(VEIO_DE, env!("CARGO_PKG_VERSION"))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+    match novo {
         Ok(_) => true,
         Err(e) => {
             crate::say!("Launcher {versao} instalado; abra de novo para usar ({e}).");

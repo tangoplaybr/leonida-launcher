@@ -896,6 +896,12 @@ fn open_mods_folder(folder: &Path) -> Result<(), String> {
     let windows = env_path("SystemRoot").ok_or("Windows SystemRoot is unavailable.")?;
     Command::new(windows.join("explorer.exe"))
         .arg(folder)
+        // LEONIDA 20/12: aberto com dois cliques, o launcher já soltou o próprio console
+        // (hide_own_console); herdar as saídas dele faz o Windows recusar o programa
+        // novo ("os error 50" / "os error 6"). Saídas nulas, como no início direto.
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
         .spawn()
         .map_err(|e| format!("Could not open mods folder {}: {e}", folder.display()))?;
     Ok(())
@@ -1189,6 +1195,12 @@ fn act(selected: &Plan, what: Act) -> Result<(), String> {
                 selected.local.join("larp/logs/sixm-host.log"),
             );
         child
+            // LEONIDA 20/12: aberto com dois cliques, o launcher já soltou o próprio console
+            // (hide_own_console); herdar as saídas dele faz o Windows recusar o programa
+            // novo ("os error 50" / "os error 6"). Saídas nulas, como no início direto.
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
             .spawn()
             .map_err(|e| format!("Could not start the VODKA launcher: {e}"))?;
         say!(

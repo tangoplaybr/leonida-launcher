@@ -3,7 +3,7 @@
 # (mods/leonida-dinheiro) a partir dos releases assinados do nosso GitHub.
 [package]
 name = "leonida-launcher"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 rust-version = "1.89"
 license = "GPL-3.0-or-later"
