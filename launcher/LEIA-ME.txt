@@ -16,8 +16,14 @@ as assinaturas e mantém os dois atualizados.
 Jogue sempre pelo launcher: é ele que atualiza o programa da cidade. Sem o
 programa, o servidor não deixa entrar.
 
-O Windows pode avisar na primeira vez, porque o launcher ainda não tem
-certificado de editor. Baixe só da página oficial:
+SE O LAUNCHER NÃO ABRIR: o Windows bloqueia na primeira vez todo programa
+baixado que ainda não tem certificado de editor.
+- Apareceu a tela azul "O Windows protegeu o computador": clique em
+  "Mais informações" e depois em "Executar assim mesmo".
+- Não apareceu nada: botão direito em "Launcher Leonida RP.exe",
+  "Propriedades", marque "Desbloquear" lá embaixo, "OK" e abra de novo.
+- O antivírus apagou ou bloqueou: libere o arquivo no antivírus.
+Baixe só da página oficial:
 https://github.com/tangoplaybr/leonida-launcher/releases/latest
 
 Código-fonte (GPL-3.0): https://github.com/tangoplaybr/leonida-launcher
