@@ -24,11 +24,15 @@ struct Versao {
     versao: String,
     build: u32,
     sha256: String,
+    /// Só o `launcher.json` tem: um não passa pelo outro.
+    #[serde(default, skip_serializing)]
+    tipo: Option<String>,
 }
 
-fn baixar(agente: &ureq::Agent, nome: &str, maior: u64) -> Result<Vec<u8>, String> {
+pub(crate) fn baixar(agente: &ureq::Agent, nome: &str, maior: u64) -> Result<Vec<u8>, String> {
     let mut r = agente
-        .get(format!("{DE}/{nome}"))
+        // Para testar a troca sem publicar: LEONIDA_RELEASE_DE=http://127.0.0.1:porta
+        .get(format!("{}/{nome}", std::env::var("LEONIDA_RELEASE_DE").unwrap_or_else(|_| DE.to_owned())))
         .header("Cache-Control", "no-cache")
         .call()
         .map_err(|e| format!("{nome}: {e}"))?;
@@ -43,6 +47,9 @@ fn ultima(agente: &ureq::Agent) -> Result<(Versao, Vec<u8>), String> {
         return Err("a assinatura do release não é a do Leonida RP".into());
     }
     let v: Versao = serde_json::from_slice(&json).map_err(|e| format!("leonida.json: {e}"))?;
+    if v.tipo.is_some() {
+        return Err("leonida.json não é do programa do Leonida RP".into());
+    }
     Ok((v, json))
 }
 
@@ -90,7 +97,7 @@ pub fn instalar(mods: &Path, jogo_aberto: impl Fn() -> Result<bool, String>) -> 
         super::atomic(&pasta.join(format!("{NOME}.antes")), &antes).map_err(|e| format!("Não guardou a versão anterior: {e}"))?;
     }
     super::atomic(&alvo, &dll).map_err(|e| format!("Não instalou o programa do Leonida RP (o jogo está fechado?): {e}"))?;
-    let registro = serde_json::to_vec(&Versao { versao: v.versao.clone(), build: v.build, sha256: v.sha256.to_ascii_lowercase() }).map_err(|e| e.to_string())?;
+    let registro = serde_json::to_vec(&Versao { versao: v.versao.clone(), build: v.build, sha256: v.sha256.to_ascii_lowercase(), tipo: None }).map_err(|e| e.to_string())?;
     super::atomic(&estado, &registro).map_err(|e| format!("Instalado, mas o registro da versão não foi gravado: {e}"))?;
     crate::say!("Programa do Leonida RP {} conferido e instalado.", v.versao);
     Ok(())

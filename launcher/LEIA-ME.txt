@@ -14,7 +14,8 @@ as assinaturas e mantém os dois atualizados.
    ligue a sua conta ao Discord com o código que aparece na tela.
 
 Jogue sempre pelo launcher: é ele que atualiza o programa da cidade. Sem o
-programa, o servidor não deixa entrar.
+programa, o servidor não deixa entrar. O launcher também se atualiza sozinho:
+quando houver versão nova, ele baixa, confere e reabre.
 
 SE O LAUNCHER NÃO ABRIR: o Windows bloqueia na primeira vez todo programa
 baixado que ainda não tem certificado de editor.

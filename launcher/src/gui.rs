@@ -95,6 +95,8 @@ pub fn run() -> ExitCode {
     *crate::SINK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(lines_tx);
+    // LEONIDA 20/12: confere se há launcher novo (plano 010, fase 3).
+    crate::auto::comecar();
     let (tx, rx) = channel();
     let a = Americas::load(local.join("AmericasLauncher"));
     let mut app = App {
@@ -319,6 +321,11 @@ impl App {
                     self.refresh();
                 }
             }
+        }
+        // LEONIDA 20/12: launcher novo esperando e nada em andamento: troca (e reabre, se
+        // a janela não está para fechar sozinha depois do JOGAR).
+        if self.busy.is_none() && crate::auto::trocar_se_pronto(self.close_at.is_none()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         if self.close_at.is_some_and(|t| Instant::now() >= t) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);

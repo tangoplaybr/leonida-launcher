@@ -10,6 +10,8 @@ extraia e abra o `Launcher Leonida RP.exe`. Passo a passo no `LEIA-ME.txt` do zi
 
 - `launcher/`: o Launcher Leonida RP. É uma cópia do launcher do [FasterMP](https://github.com/traidy2222/FasterMP)
   (`apps/sixm-launcher`), em português, que além do FasterMP instala e atualiza o programa do Leonida RP.
+  Ele também se atualiza sozinho (`launcher/src/auto.rs`): confere o `launcher.json` assinado do
+  release mais recente e, se houver versão nova, baixa, confere o SHA-256, se troca e reabre.
 - `dll/`: o programa do Leonida RP, um mod nativo do FasterMP (`leonida_dinheiro.dll`, na pasta
   `mods\sixm-mods` do jogo). Liga ao personagem do servidor o dinheiro e as roupas do próprio jogo,
   entrega as armas do inventário do servidor e avisa o servidor de que está rodando (sem ele o
@@ -23,7 +25,7 @@ mais nova que a instalada. A metade pública da chave está em `launcher/chave-r
 
 ## Compilar
 
-As duas partes usam crates do FasterMP. Clone o FasterMP ao lado desta pasta (`../FasterMP`) e:
+As duas partes usam crates do FasterMP. Clone o FasterMP ao lado desta pasta (`../FasterMP`, na tag `p11.201`) e:
 
     cd dll && cargo build --release
     cd launcher && set SIXM_HOST_DLL=<sixm_host.dll fixado em host-source.json> && cargo build --release

@@ -1,6 +1,8 @@
 use larp_net::update::{Extras, FROM, check_with, sha256_hex};
-#[cfg(windows)]
 mod leonida; // LEONIDA 20/12: o programa do Leonida RP (plano 010)
+#[cfg(windows)]
+mod auto; // LEONIDA 20/12: o launcher se atualiza sozinho (plano 010, fase 3)
+#[cfg(windows)]
 mod gui;
 mod portable_host;
 mod runners;
