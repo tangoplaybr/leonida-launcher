@@ -1,7 +1,7 @@
 ﻿[package]
 name = "leonida-dinheiro"
 description = "Teste do plano 004: le a carteira e o banco do jogo e soma um valor pela funcao que o proprio jogo usa."
-version = "0.11.3"
+version = "0.11.4"
 edition = "2024"
 # Liga com a larp-mod-api (GPL-3.0-or-later): quem recebe a DLL tem direito ao fonte.
 license = "GPL-3.0-or-later"

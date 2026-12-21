@@ -84,12 +84,13 @@ fn post(destino: &str, caminho: &str, corpo: &str) -> Result<(String, String), S
 }
 
 /// Manda (espera a resposta: chame numa thread). Devolve a primeira linha da resposta.
-pub fn enviar(destino: &str, chave: &Chave, pecas: &[String]) -> Result<String, String> {
+/// LEONIDA 20/12 (0.11.4): `categorias` ("item:categoria,..."), fora da assinatura.
+pub fn enviar(destino: &str, chave: &Chave, pecas: &[String], categorias: &str) -> Result<String, String> {
     let quando = agora_ms();
     let assinatura = assinar::hex(&assinar::assinar(&chave.semente, mensagem(&chave.publica, quando, pecas).as_bytes()));
     let lista: Vec<String> = pecas.iter().map(|p| format!("\"{p}\"")).collect();
     let corpo = format!(
-        "{{\"chave\":\"{}\",\"quando\":{quando},\"pecas\":[{}],\"assinatura\":\"{assinatura}\"}}",
+        "{{\"chave\":\"{}\",\"quando\":{quando},\"pecas\":[{}],\"assinatura\":\"{assinatura}\",\"categorias\":\"{categorias}\"}}",
         chave.publica,
         lista.join(",")
     );

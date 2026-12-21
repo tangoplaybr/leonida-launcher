@@ -25,7 +25,7 @@ mais nova que a instalada. A metade pública da chave está em `launcher/chave-r
 
 ## Compilar
 
-As duas partes usam crates do FasterMP. Clone o FasterMP ao lado desta pasta (`../FasterMP`, na tag `p11.201`) e:
+As duas partes usam crates do FasterMP. Clone o FasterMP ao lado desta pasta (`../FasterMP`, na tag `p11.202`) e:
 
     cd dll && cargo build --release
     cd launcher && set SIXM_HOST_DLL=<sixm_host.dll fixado em host-source.json> && cargo build --release

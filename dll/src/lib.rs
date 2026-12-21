@@ -1308,20 +1308,35 @@ fn main(m: Mod) {
                             let falta = guarda.pecas.iter().any(|g| {
                                 !itens.contains(&g.item) && guarda.tentativas.iter().find(|(i, _)| *i == g.item).map_or(0, |(_, n)| *n) < 4
                             });
+                            // LEONIDA 20/12 (0.11.4, plano 014): sem compra também manda, marcado com
+                            // "00000000" na frente: o corpo como está, para o servidor guardar o de quem
+                            // ainda não tem as peças guardadas (um visual pronto do jogo). O servidor só
+                            // aceita esse se não tiver nada guardado e a pessoa não estiver de farda.
+                            let compra = !guarda.pecas.is_empty() && !falta;
                             if t.seconds() - desde >= 6.0
                                 && copias_perto == 0
-                                && !guarda.pecas.is_empty()
-                                && !falta
+                                && (compra || guarda.pecas.is_empty())
                                 && t.seconds() - corpo_desde > 10.0
                                 && t.seconds() >= enviar_em
                             {
-                                let pecas: Vec<String> = agora
+                                let mut pecas: Vec<String> = agora
                                     .iter()
                                     .map(|g| match g.cor {
                                         Some(c) if c != vestir::BASE => format!("{:08x}:{c:08x}", g.item),
                                         _ => format!("{:08x}", g.item),
                                     })
                                     .collect();
+                                if !compra {
+                                    pecas.insert(0, "00000000".to_owned());
+                                }
+                                // A categoria de cada peça (a que o jogo diz), para o servidor saber o que
+                                // é roupa e o que é corpo. Fora da assinatura: só classifica.
+                                let categorias: String = agora
+                                    .iter()
+                                    .filter(|g| g.categoria != g.item)
+                                    .map(|g| format!("{:08x}:{:08x}", g.item, g.categoria))
+                                    .collect::<Vec<_>>()
+                                    .join(",");
                                 let texto = pecas.join(",");
                                 if texto != enviado {
                                     enviado = texto;
@@ -1332,7 +1347,7 @@ fn main(m: Mod) {
                                             anotar(t, &format!("visual: mandando {} peça(s) a {destino}", pecas.len()));
                                             let recados = achados_guid.clone();
                                             em_thread(move || {
-                                                let r = envio::enviar(&destino, &chave, &pecas);
+                                                let r = envio::enviar(&destino, &chave, &pecas, &categorias);
                                                 if let Ok(mut l) = recados.lock() {
                                                     l.push(match r {
                                                         Ok(resposta) => format!("visual: resposta: {resposta}"),
