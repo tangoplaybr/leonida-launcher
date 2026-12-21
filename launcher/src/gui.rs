@@ -5,9 +5,14 @@
 //! LEONIDA 20/12: o visual é o do site (leonidarp.com.br): a arte da capa ao fundo, o logo,
 //! pêssego sobre quase preto, cantos retos, Anton e Inter (`launcher/arte/`, as mesmas
 //! do site; fontes sob a SIL Open Font License, ver `arte/LICENCAS.txt`).
+//!
+//! LEONIDA 20/12 (0.2.5): janela sem a moldura do Windows, com barra própria. A tela de início
+//! diz em uma frase o que falta (pronto, atualização, instalar) e tem um botão só; o que é
+//! técnico (programas do jogo, pastas, registro) foi para CONFIGURAR. A janela fica aberta
+//! depois do JOGAR (minimiza) e `avisos` confere o servidor e as versões em segundo plano.
 
 use crate::{
-    Act, Americas, Installed, Profile, act, describe, discover, env_path, installed, json,
+    Act, Americas, Installed, Profile, act, avisos, describe, discover, env_path, installed, json,
     last_start_problem, move_strays, plan,
     runners::{self, Family, Found},
     save_profile,
@@ -19,8 +24,11 @@ use eframe::egui::{
 use std::{
     path::{Path, PathBuf},
     process::ExitCode,
-    sync::mpsc::{Receiver, Sender, channel},
-    time::Instant,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc::{Receiver, Sender, channel},
+    },
+    time::{Duration, Instant},
 };
 
 // LEONIDA 20/12: a paleta do site: fundo quase preto, creme, pêssego.
@@ -40,12 +48,22 @@ const INTER: &[u8] = include_bytes!("../arte/Inter-Regular.ttf");
 const INTER_FORTE: &[u8] = include_bytes!("../arte/Inter-Bold.ttf");
 const CAPA: &[u8] = include_bytes!("../arte/capa.jpg");
 const LOGO: &[u8] = include_bytes!("../arte/logo.png");
-const ICONE: &[u8] = include_bytes!("../arte/icone.png");
+/// O ícone da janela e da barra (o do .exe vem de `arte/icone.ico`, pelo build.rs).
+const ICONE: &[u8] = include_bytes!("../arte/icone-256.png");
+
+const LARGURA: f32 = 1040.0;
+const ALTURA: f32 = 660.0;
+/// A altura da barra de título própria.
+const BARRA: f32 = 38.0;
+const DISCORD: &str = "https://discord.gg/v68dunQwck";
+const SITE: &str = "https://leonidarp.com.br";
+const UV: Rect = Rect { min: pos2(0.0, 0.0), max: pos2(1.0, 1.0) };
 
 /// As imagens da janela, já na placa de vídeo.
 struct Arte {
     capa: egui::TextureHandle,
     logo: egui::TextureHandle,
+    icone: egui::TextureHandle,
 }
 
 fn pixels(bytes: &[u8]) -> Option<([usize; 2], Vec<u8>)> {
@@ -64,7 +82,7 @@ impl Arte {
                 egui::TextureOptions::LINEAR,
             ))
         };
-        Some(Arte { capa: textura("capa", CAPA)?, logo: textura("logo", LOGO)? })
+        Some(Arte { capa: textura("capa", CAPA)?, logo: textura("logo", LOGO)?, icone: textura("icone", ICONE)? })
     }
 }
 
@@ -108,6 +126,32 @@ enum Msg {
     Done(Act, Result<(), String>),
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Tela {
+    Inicio,
+    Config,
+}
+
+/// Para conferir a janela sem ninguém olhando (nossos testes): `LEONIDA_FOTO=<arquivo.png>` abre
+/// fora da tela, sem tomar o foco, sem rede, guarda uma foto e fecha.
+/// `LEONIDA_FOTO_ESTADO` força uma situação (pronto, atualizar, launcher, jogando, jogando-att,
+/// instalar, semjogo, ocupado, erro, fora, config); `real` usa a rede e mostra o estado de verdade.
+struct Foto {
+    arquivo: PathBuf,
+    estado: String,
+    quadros: u32,
+    pedida: bool,
+}
+
+static FOTO_FEITA: AtomicBool = AtomicBool::new(false);
+
+impl Foto {
+    fn do_ambiente() -> Option<Foto> {
+        let arquivo = PathBuf::from(std::env::var_os("LEONIDA_FOTO")?);
+        Some(Foto { arquivo, estado: std::env::var("LEONIDA_FOTO_ESTADO").unwrap_or_default(), quadros: 0, pedida: false })
+    }
+}
+
 struct App {
     local: PathBuf,
     adjacent: PathBuf,
@@ -125,7 +169,12 @@ struct App {
     rx: Receiver<Msg>,
     shown: Option<Result<Shown, String>>,
     started: Instant,
-    close_at: Option<Instant>,
+    /// Depois do JOGAR a janela não fecha mais: sai da frente e fica avisando.
+    minimizar_em: Option<Instant>,
+    tela: Tela,
+    /// A caixa "Mostrar o Leonida RP no meu Discord", como está no arquivo do jogo.
+    discord: bool,
+    foto: Option<Foto>,
     arte: Option<Arte>,
 }
 
@@ -141,10 +190,154 @@ struct Shown {
     problem: Option<String>,
     /// The folder of FasterMP files this runner doesn't read, if any.
     stray: Option<PathBuf>,
+    /// A pasta de mods (onde fica o programa do Leonida RP) e a versão dele instalada.
+    mods: PathBuf,
+    leonida: Option<(String, u32)>,
+    /// A pasta de dados do FasterMP: onde o jogo lê a escolha do Discord.
+    dados: PathBuf,
+}
+
+/// O que a tela de início mostra: uma situação por vez, da mais urgente para a menos.
+#[derive(Clone, PartialEq, Debug)]
+enum Situacao {
+    Procurando,
+    SemJogo(String),
+    /// Launcher novo baixado e conferido, esperando a troca.
+    Launcher(String),
+    /// O jogo está aberto (com a versão do programa do Leonida RP que saiu, se saiu).
+    Jogando(Option<String>),
+    Instalar,
+    /// Programa de jogo que este launcher não sabe abrir: só instala.
+    SoInstalar,
+    Atualizar(String),
+    Pronto,
+}
+
+/// `plano`: do jogo escolhido, (FasterMP e Leonida RP instalados, este launcher sabe abrir).
+fn situacao(
+    launcher: Option<String>,
+    jogo_aberto: bool,
+    nova: Option<String>,
+    procurando: bool,
+    plano: Option<Result<(bool, bool), String>>,
+) -> Situacao {
+    if let Some(v) = launcher {
+        return Situacao::Launcher(v);
+    }
+    if jogo_aberto {
+        return Situacao::Jogando(nova);
+    }
+    match plano {
+        None if procurando => Situacao::Procurando,
+        None => Situacao::SemJogo(
+            "Não achei neste PC o programa que abre o seu jogo. Aperte CONFIGURAR e escolha em \"+ Adicionar\".".into(),
+        ),
+        Some(Err(e)) => Situacao::SemJogo(e),
+        Some(Ok((_, false))) => Situacao::SoInstalar,
+        Some(Ok((false, true))) => Situacao::Instalar,
+        Some(Ok((true, true))) => nova.map_or(Situacao::Pronto, Situacao::Atualizar),
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Acao {
+    Nada,
+    Jogar,
+    Instalar,
+    Launcher,
+    Config,
+}
+
+/// A manchete, a frase e o botão de cada situação.
+struct Quadro {
+    manchete: &'static str,
+    cor: Color32,
+    frase: String,
+    botao: &'static str,
+    acao: Acao,
+}
+
+fn quadro(s: &Situacao) -> Quadro {
+    let q = |manchete, cor, frase: String, botao, acao| Quadro { manchete, cor, frase, botao, acao };
+    match s {
+        Situacao::Procurando => q("PROCURANDO O JOGO", CREAM, "Um instante: conferindo este PC.".into(), "AGUARDE", Acao::Nada),
+        Situacao::SemJogo(m) => q("FALTA ACHAR O JOGO", AMBER, m.clone(), "CONFIGURAR", Acao::Config),
+        Situacao::Launcher(v) => q(
+            "LAUNCHER NOVO",
+            ACCENT,
+            format!("A versão {v} do launcher já está baixada e conferida. Um clique e ele reabre atualizado."),
+            "ATUALIZAR",
+            Acao::Launcher,
+        ),
+        Situacao::Jogando(None) => q(
+            "BOM JOGO!",
+            GREEN,
+            "O jogo está aberto. Aperte F8 e entre no Leonida RP Brasil. Deixe o launcher aberto: ele apita quando sair atualização.".into(),
+            "JOGANDO",
+            Acao::Nada,
+        ),
+        Situacao::Jogando(Some(v)) => q(
+            "SAIU ATUALIZAÇÃO",
+            AMBER,
+            format!("Saiu a versão {v} do Leonida RP. Quando puder, feche o jogo e aperte o botão: o launcher atualiza e abre de novo."),
+            "JOGANDO",
+            Acao::Nada,
+        ),
+        Situacao::Instalar => q(
+            "FALTA INSTALAR",
+            AMBER,
+            "O launcher instala o que falta e abre o jogo. É só apertar o botão.".into(),
+            "INSTALAR E JOGAR",
+            Acao::Jogar,
+        ),
+        Situacao::SoInstalar => q(
+            "INSTALAR POR AQUI",
+            CREAM,
+            "Este programa de jogo não abre por aqui. Aperte INSTALAR, abra o jogo pelo seu launcher de sempre e, no jogo, aperte F8.".into(),
+            "INSTALAR",
+            Acao::Instalar,
+        ),
+        Situacao::Atualizar(v) => q(
+            "ATUALIZAÇÃO DISPONÍVEL",
+            ACCENT,
+            format!("Saiu a versão {v} do Leonida RP. O launcher atualiza e abre o jogo: é só apertar o botão."),
+            "ATUALIZAR E JOGAR",
+            Acao::Jogar,
+        ),
+        Situacao::Pronto => q(
+            "PRONTO PARA JOGAR",
+            CREAM,
+            "Tudo em dia. No jogo, aperte F8 e entre no Leonida RP Brasil.".into(),
+            "JOGAR",
+            Acao::Jogar,
+        ),
+    }
+}
+
+/// O que o jogo lê ao abrir: `on` deixa o servidor mostrar o nome dele no Discord da pessoa.
+fn discord_ligado(dados: &Path) -> bool {
+    std::fs::read_to_string(dados.join("discord-servers.txt")).is_ok_and(|p| p.trim() == "on")
+}
+
+fn discord_gravar(dados: &Path, ligado: bool) -> std::io::Result<()> {
+    std::fs::create_dir_all(dados)?;
+    std::fs::write(dados.join("discord-servers.txt"), if ligado { "on" } else { "off" })?;
+    // O FasterMP mostra o Discord a não ser que a pessoa tenha desligado tudo (discord.txt);
+    // quem marca a caixa aqui quer mostrar.
+    let geral = dados.join("discord.txt");
+    if ligado && std::fs::read_to_string(&geral).is_ok_and(|p| p.trim() != "on") {
+        std::fs::write(geral, "on")?;
+    }
+    Ok(())
 }
 
 pub fn run() -> ExitCode {
     hide_own_console();
+    let foto = Foto::do_ambiente();
+    // Um launcher só: o segundo traz o primeiro para a frente e sai.
+    if foto.is_none() && !avisos::unico() {
+        return ExitCode::SUCCESS;
+    }
     let Some(local) = env_path("LOCALAPPDATA") else {
         return ExitCode::FAILURE;
     };
@@ -159,7 +352,9 @@ pub fn run() -> ExitCode {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(lines_tx);
     // LEONIDA 20/12: confere se há launcher novo (plano 010, fase 3).
-    crate::auto::comecar();
+    if foto.is_none() {
+        crate::auto::comecar();
+    }
     let (tx, rx) = channel();
     let a = Americas::load(local.join("AmericasLauncher"));
     let mut app = App {
@@ -173,22 +368,48 @@ pub fn run() -> ExitCode {
         scanning: false,
         busy: None,
         lines: Vec::new(),
-        status: None,
+        status: std::env::var_os("LEONIDA_LAUNCHER_ATUALIZADO")
+            .map(|_| (true, format!("Launcher atualizado para a versão {}.", env!("CARGO_PKG_VERSION")))),
         lines_rx,
         tx,
         rx,
         shown: None,
         started: Instant::now(),
-        close_at: None,
+        minimizar_em: None,
+        tela: Tela::Inicio,
+        discord: false,
+        foto,
         arte: None,
     };
+    if let Some(f) = &app.foto {
+        match f.estado.as_str() {
+            "config" => app.tela = Tela::Config,
+            "ocupado" => {
+                app.busy = Some(Act::Play);
+                app.lines = vec!["Conferindo o programa do Leonida RP...".into()];
+            }
+            "erro" => {
+                app.status = Some((false, traduz("game_scarlett_master.exe is still running: close the game, then press PLAY. INSTALL works with it open, but the new build only goes in at the next PLAY or INSTALL with the game closed.")));
+            }
+            _ => {}
+        }
+    }
     app.scan();
     let options = eframe::NativeOptions {
         viewport: {
-            let v = egui::ViewportBuilder::default()
-                .with_title("Launcher Leonida RP")
-                .with_inner_size([980.0, 640.0])
-                .with_min_inner_size([900.0, 600.0]);
+            let mut v = egui::ViewportBuilder::default()
+                .with_title(avisos::TITULO)
+                .with_inner_size([LARGURA, ALTURA])
+                .with_resizable(false)
+                .with_maximize_button(false)
+                .with_decorations(false);
+            if app.foto.is_some() {
+                v = v
+                    .with_title("Launcher Leonida RP (foto)")
+                    .with_position([-4000.0, -4000.0])
+                    .with_active(false)
+                    .with_taskbar(false);
+            }
             match pixels(ICONE) {
                 Some(([w, h], rgba)) => v.with_icon(egui::IconData { rgba, width: w as u32, height: h as u32 }),
                 None => v,
@@ -197,7 +418,7 @@ pub fn run() -> ExitCode {
         ..Default::default()
     };
     match eframe::run_native(
-        "Launcher Leonida RP",
+        avisos::TITULO,
         options,
         Box::new(|cc| {
             let mut visual = egui::Visuals::dark();
@@ -206,6 +427,9 @@ pub fn run() -> ExitCode {
             cc.egui_ctx.set_visuals(visual);
             fontes(&cc.egui_ctx);
             app.arte = Arte::carregar(&cc.egui_ctx);
+            if app.foto.as_ref().is_none_or(|f| f.estado == "real") {
+                avisos::comecar(cc.egui_ctx.clone());
+            }
             Ok(Box::new(app))
         }),
     ) {
@@ -297,12 +521,22 @@ impl App {
                 installed: installed(&sel),
                 problem: last_start_problem(&sel),
                 stray: crate::strays(&sel).first().and_then(|f| f.parent()).map(Path::to_owned),
+                leonida: crate::leonida::instalada(&sel.mods),
+                dados: sel.local.join("larp/mods-data/sixm"),
+                mods: sel.mods.clone(),
                 game: sel.game,
                 folder: sel.host_dir,
                 note: sel.family.note(),
                 hidden: sel.hidden.len(),
             })
         });
+        match &self.shown {
+            Some(Ok(s)) => {
+                self.discord = discord_ligado(&s.dados);
+                avisos::pasta_de_mods(Some(s.mods.clone()));
+            }
+            _ => avisos::pasta_de_mods(None),
+        }
     }
 
     /// Keeps the runner picked (and the game), so the next start shows the same
@@ -342,9 +576,13 @@ impl App {
         });
     }
 
-    fn take_messages(&mut self, ctx: &egui::Context) {
+    fn take_messages(&mut self, ctx: &egui::Context, av: &avisos::Estado) {
         while let Ok(line) = self.lines_rx.try_recv() {
             self.lines.extend(line.lines().map(traduz));
+        }
+        if self.lines.len() > 400 {
+            let sobra = self.lines.len() - 400;
+            self.lines.drain(..sobra);
         }
         while let Ok(msg) = self.rx.try_recv() {
             match msg {
@@ -379,64 +617,394 @@ impl App {
                     self.busy = None;
                     self.status = Some(match r {
                         Ok(()) if what == Act::Play => {
-                            self.close_at =
-                                Some(Instant::now() + std::time::Duration::from_secs(6));
+                            // LEONIDA 20/12 (0.2.5): não fecha mais; sai da frente e fica avisando.
+                            self.minimizar_em = Some(Instant::now() + Duration::from_secs(5));
+                            avisos::instalou();
                             (
                                 true,
-                                "O jogo está abrindo. No jogo, aperte F8 e entre no Leonida RP Brasil.".into(),
+                                "O jogo está abrindo. No jogo, aperte F8 e entre no Leonida RP Brasil. O launcher fica aberto e apita quando sair atualização.".into(),
                             )
                         }
-                        Ok(()) if what == Act::Install => (
-                            true,
-                            "Tudo instalado. Jogue por aqui ou pelo seu launcher de sempre.".into(),
-                        ),
-                        Ok(()) => (true, "Aberta.".into()),
+                        Ok(()) if what == Act::Install => {
+                            avisos::instalou();
+                            (true, "Tudo instalado. Jogue por aqui ou pelo seu launcher de sempre.".into())
+                        }
+                        Ok(()) => (true, "Pasta de mods aberta.".into()),
                         Err(e) => (false, traduz(&e)),
                     });
                     self.refresh();
                 }
             }
         }
-        // LEONIDA 20/12: launcher novo esperando e nada em andamento: troca (e reabre, se
-        // a janela não está para fechar sozinha depois do JOGAR).
-        if self.busy.is_none() && crate::auto::trocar_se_pronto(self.close_at.is_none()) {
+        if self.foto.is_some() {
+            return;
+        }
+        // LEONIDA 20/12: launcher novo achado ao abrir, nada em andamento e jogo fechado: troca e
+        // reabre sozinho. Achado depois (a janela fica aberta por horas), vira o botão ATUALIZAR.
+        if self.busy.is_none()
+            && !av.jogo_aberto
+            && self.started.elapsed() < Duration::from_secs(90)
+            && crate::auto::trocar_se_pronto(true)
+        {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
-        if self.close_at.is_some_and(|t| Instant::now() >= t) {
+        if self.minimizar_em.is_some_and(|t| Instant::now() >= t) {
+            self.minimizar_em = None;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+        }
+    }
+
+    /// O que `avisos` sabe agora (na foto de teste, um estado fixo: sem rede).
+    fn avisos(&self) -> avisos::Estado {
+        let Some(f) = self.foto.as_ref().filter(|f| f.estado != "real") else {
+            return avisos::estado();
+        };
+        avisos::Estado {
+            servidor: Some(match f.estado.as_str() {
+                "fora" => avisos::Servidor::Fora,
+                "semlista" => avisos::Servidor::SemLista,
+                _ => avisos::Servidor::NoAr { jogando: 12, vagas: 50 },
+            }),
+            jogo_aberto: false,
+            leonida_nova: None,
+            novidades: avisos::novidades_de_casa(),
+        }
+    }
+
+    fn situacao_de(&self, av: &avisos::Estado) -> Situacao {
+        if let Some(f) = &self.foto {
+            match f.estado.as_str() {
+                "atualizar" => return Situacao::Atualizar("0.11.5".into()),
+                "launcher" => return Situacao::Launcher("0.2.6".into()),
+                "jogando" => return Situacao::Jogando(None),
+                "jogando-att" => return Situacao::Jogando(Some("0.11.5".into())),
+                "instalar" => return Situacao::Instalar,
+                "semjogo" => return situacao(None, false, None, false, None),
+                "pronto" | "fora" | "semlista" | "ocupado" | "erro" | "config" => return Situacao::Pronto,
+                _ => {}
+            }
+        }
+        let abre = self
+            .chosen
+            .and_then(|i| self.rows[i].family.as_ref().ok().copied())
+            .is_some_and(|f| f.start_verb().is_some());
+        let plano = self.shown.as_ref().map(|s| match s {
+            Ok(s) => Ok((s.installed == Installed::Yes && s.leonida.is_some(), abre)),
+            Err(e) => Err(traduz(e)),
+        });
+        situacao(
+            crate::auto::esperando(),
+            av.jogo_aberto,
+            av.leonida_nova.clone(),
+            self.scanning && self.rows.is_empty(),
+            plano,
+        )
+    }
+
+    /// A foto de teste: depois de alguns quadros com a lista pronta, guarda e fecha.
+    fn foto_passo(&mut self, ctx: &egui::Context) {
+        let Some(f) = &mut self.foto else { return };
+        f.quadros += 1;
+        // A "real" espera a rede responder (o servidor, o release).
+        let espera = Duration::from_secs(if f.estado == "real" { 12 } else { 0 });
+        if !f.pedida && !self.scanning && f.quadros >= 12 && self.started.elapsed() >= espera {
+            f.pedida = true;
+            let arquivo = f.arquivo.clone();
+            ctx.request_screenshot(move |img| {
+                if let Some(im) = image::RgbaImage::from_raw(img.width() as u32, img.height() as u32, img.as_raw().to_vec()) {
+                    let _ = im.save(&arquivo);
+                }
+                FOTO_FEITA.store(true, Ordering::SeqCst);
+            });
+        }
+        if FOTO_FEITA.load(Ordering::SeqCst) || self.started.elapsed() > Duration::from_secs(25) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
+        ctx.request_repaint();
     }
 }
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        self.take_messages(&ctx);
+        let av = self.avisos();
+        self.take_messages(&ctx, &av);
         let t = self.started.elapsed().as_secs_f32();
         let full = ui.max_rect();
         let painter = ui.painter().clone();
         backdrop(&painter, full, self.arte.as_ref());
-        title(&painter, full, self.arte.as_ref());
-
-        let card = Rect::from_min_size(
-            full.min + vec2(28.0, 118.0),
-            vec2((full.width() * 0.58).min(620.0), full.height() - 146.0),
-        );
-        painter.rect_filled(card, 3.0, Color32::from_rgba_unmultiplied(16, 17, 23, 236));
-        painter.rect_stroke(card, 3.0, Stroke::new(1.0, linha()), StrokeKind::Inside);
-        // O fio do degradê do título do site, no alto do cartão.
-        hgrad(
-            &painter,
-            Rect::from_min_size(card.min, vec2(card.width(), 2.0)),
-            &[(0.0, Color32::from_rgb(0xff, 0xd2, 0x9a)), (0.5, ACCENT), (1.0, ROSE)],
-        );
-        let inner = card.shrink(18.0);
-        ui.scope_builder(UiBuilder::new().max_rect(inner), |ui| self.card(ui, t));
-        ctx.request_repaint_after(std::time::Duration::from_millis(33));
+        match self.tela {
+            Tela::Inicio => self.inicio(ui, full, t, &av),
+            Tela::Config => {
+                let card = Rect::from_min_size(
+                    full.min + vec2(28.0, BARRA + 18.0),
+                    vec2(624.0, full.height() - BARRA - 40.0),
+                );
+                painter.rect_filled(card, 3.0, Color32::from_rgba_unmultiplied(16, 17, 23, 236));
+                painter.rect_stroke(card, 3.0, Stroke::new(1.0, linha()), StrokeKind::Inside);
+                // O fio do degradê do título do site, no alto do cartão.
+                hgrad(
+                    &painter,
+                    Rect::from_min_size(card.min, vec2(card.width(), 2.0)),
+                    &[(0.0, Color32::from_rgb(0xff, 0xd2, 0x9a)), (0.5, ACCENT), (1.0, ROSE)],
+                );
+                let inner = card.shrink(18.0);
+                ui.scope_builder(UiBuilder::new().max_rect(inner), |ui| self.card(ui, t));
+            }
+        }
+        self.barra(ui, full);
+        painter.rect_stroke(full, 0.0, Stroke::new(1.0, Color32::from_white_alpha(38)), StrokeKind::Inside);
+        self.foto_passo(&ctx);
+        // Parada, a janela só se redesenha uma vez por segundo (ela fica aberta por horas).
+        let animada = self.busy.is_some() || self.scanning || self.minimizar_em.is_some();
+        ctx.request_repaint_after(Duration::from_millis(if animada { 33 } else { 1000 }));
     }
 }
 
 impl App {
+    /// A barra de título própria: arrasta a janela, minimiza e fecha.
+    fn barra(&mut self, ui: &mut Ui, full: Rect) {
+        let ctx = ui.ctx().clone();
+        let r = Rect::from_min_size(full.min, vec2(full.width(), BARRA));
+        let p = ui.painter().clone();
+        p.rect_filled(r, 0.0, Color32::from_rgba_unmultiplied(9, 9, 13, 222));
+        p.line_segment([r.left_bottom(), r.right_bottom()], Stroke::new(1.0, linha()));
+        let mut x = r.left() + 14.0;
+        if let Some(a) = &self.arte {
+            p.image(a.icone.id(), Rect::from_min_size(pos2(x, r.top() + 9.0), vec2(20.0, 20.0)), UV, Color32::WHITE);
+            x += 30.0;
+        }
+        let nome = p.layout_no_wrap(spaced("LEONIDA RP BRASIL"), forte(10.5), CREAM);
+        let depois = x + nome.size().x + 12.0;
+        p.galley(pos2(x, r.center().y - nome.size().y / 2.0), nome, CREAM);
+        p.text(
+            pos2(depois, r.center().y),
+            Align2::LEFT_CENTER,
+            spaced(&format!("LAUNCHER {}", env!("CARGO_PKG_VERSION"))),
+            forte(9.5),
+            DIM.gamma_multiply(0.85),
+        );
+        let fechar = Rect::from_min_max(pos2(r.right() - 46.0, r.top()), r.right_bottom());
+        let minimizar = fechar.translate(vec2(-46.0, 0.0));
+        let arrasto = Rect::from_min_max(r.min, pos2(minimizar.left(), r.bottom()));
+        let resp = ui.interact(arrasto, egui::Id::unique("leonida-barra"), Sense::click_and_drag());
+        if resp.drag_started_by(egui::PointerButton::Primary) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+        }
+        if botao_da_janela(ui, minimizar, false).clicked() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+        }
+        if botao_da_janela(ui, fechar, true).clicked() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+
+    /// A tela de início: o servidor, a situação em uma frase, as novidades e um botão.
+    fn inicio(&mut self, ui: &mut Ui, full: Rect, t: f32, av: &avisos::Estado) {
+        let ctx = ui.ctx().clone();
+        let p = ui.painter().clone();
+        let x = full.left() + 40.0;
+        let larg = 500.0;
+        let topo = full.top() + BARRA + 12.0;
+        let pe = full.bottom();
+
+        // O logo e, ao lado, o servidor.
+        let logo = Rect::from_min_size(pos2(x - 14.0, topo), vec2(176.0, 88.0));
+        let lado = match &self.arte {
+            Some(a) => {
+                p.image(a.logo.id(), logo, UV, Color32::WHITE);
+                logo.right() + 14.0
+            }
+            None => {
+                p.text(pos2(x, topo + 18.0), Align2::LEFT_TOP, "LEONIDA RP", anton(46.0), CREAM);
+                x + 236.0
+            }
+        };
+        let (texto, cor) = match av.servidor {
+            Some(avisos::Servidor::NoAr { jogando: 0, .. }) => ("SERVIDOR ONLINE".to_owned(), GREEN),
+            Some(avisos::Servidor::NoAr { jogando, vagas }) => {
+                (format!("SERVIDOR ONLINE  ·  {jogando} DE {vagas} JOGANDO"), GREEN)
+            }
+            Some(avisos::Servidor::Fora) => ("SERVIDOR FORA DO AR AGORA".to_owned(), AMBER),
+            Some(avisos::Servidor::SemLista) | None => {
+                ("TESTE PÚBLICO ABERTO".to_owned(), Color32::from_rgb(0xf8, 0xd1, 0xa9))
+            }
+        };
+        selo(&p, pos2(lado, topo + 22.0), &texto, cor);
+        p.text(
+            pos2(lado + 1.0, topo + 58.0),
+            Align2::LEFT_TOP,
+            spaced("GTA VI  ·  ROLEPLAY BRASIL"),
+            forte(10.0),
+            DIM,
+        );
+
+        // A situação: manchete e uma frase.
+        let q = quadro(&self.situacao_de(av));
+        let mut y = logo.bottom() + 12.0;
+        p.text(pos2(x, y), Align2::LEFT_TOP, q.manchete, anton(46.0), q.cor);
+        y += 62.0;
+        let frase = p.layout(q.frase.clone(), FontId::proportional(13.5), CREAM.gamma_multiply(0.86), larg);
+        p.galley(pos2(x, y), frase.clone(), CREAM);
+        y += frase.size().y.max(18.0) + 20.0;
+
+        // As novidades, entre a frase e a caixa do Discord.
+        let y_discord = pe - 212.0;
+        p.line_segment([pos2(x, y + 7.0), pos2(x + 26.0, y + 7.0)], Stroke::new(1.0, ACCENT));
+        p.text(pos2(x + 34.0, y), Align2::LEFT_TOP, spaced("NOVIDADES"), forte(11.0), ACCENT);
+        let mut ny = y + 24.0;
+        for n in av.novidades.iter().take(4) {
+            let g = p.layout(n.texto.clone(), FontId::proportional(12.5), CREAM.gamma_multiply(0.9), larg - 56.0);
+            if ny + g.size().y > y_discord - 12.0 {
+                break;
+            }
+            p.text(pos2(x, ny + 1.5), Align2::LEFT_TOP, &n.data, forte(10.5), ACCENT.gamma_multiply(0.9));
+            p.galley(pos2(x + 56.0, ny), g.clone(), CREAM);
+            ny += g.size().y + 7.0;
+        }
+
+        // A caixa do Discord.
+        let dados = match &self.shown {
+            Some(Ok(s)) => Some(s.dados.clone()),
+            _ => None,
+        };
+        let linha_d = Rect::from_min_size(pos2(x, y_discord), vec2(larg, 40.0));
+        let resp = ui.interact(
+            linha_d,
+            egui::Id::unique("leonida-discord"),
+            if dados.is_some() { Sense::click() } else { Sense::hover() },
+        );
+        if let Some(dados) = dados.as_ref().filter(|_| resp.clicked()) {
+            match discord_gravar(dados, !self.discord) {
+                Ok(()) => self.discord = !self.discord,
+                Err(e) => self.status = Some((false, format!("Não deu para guardar a escolha do Discord: {e}"))),
+            }
+        }
+        let quente = dados.is_some() && resp.hovered();
+        let caixa = Rect::from_min_size(pos2(x, y_discord + 2.0), vec2(18.0, 18.0));
+        if self.discord {
+            p.rect_filled(caixa, 2.0, if quente { ACCENT_HOT } else { ACCENT });
+            let c = caixa.center();
+            let risco = Stroke::new(2.0, INK);
+            p.line_segment([c + vec2(-4.5, 0.0), c + vec2(-1.5, 3.5)], risco);
+            p.line_segment([c + vec2(-1.5, 3.5), c + vec2(4.5, -3.5)], risco);
+        } else {
+            p.rect_filled(caixa, 2.0, Color32::from_rgba_unmultiplied(15, 15, 23, 140));
+            p.rect_stroke(
+                caixa,
+                2.0,
+                Stroke::new(1.0, Color32::from_white_alpha(if quente { 170 } else { 100 })),
+                StrokeKind::Inside,
+            );
+        }
+        p.text(
+            pos2(x + 28.0, y_discord + 1.0),
+            Align2::LEFT_TOP,
+            "Mostrar o Leonida RP no meu Discord",
+            forte(13.0),
+            if dados.is_some() { CREAM } else { DIM.gamma_multiply(0.6) },
+        );
+        p.text(
+            pos2(x + 28.0, y_discord + 21.0),
+            Align2::LEFT_TOP,
+            "Mostra o servidor, seu personagem e o emprego. Vale na próxima vez que o jogo abrir.",
+            FontId::proportional(11.5),
+            DIM,
+        );
+
+        // O botão: faz o que a situação pede.
+        let ocupado = self.busy.is_some();
+        let jogar = Rect::from_min_size(pos2(x, pe - 158.0), vec2(324.0, 58.0));
+        let config = Rect::from_min_size(pos2(jogar.right() + 12.0, jogar.top() + 8.0), vec2(164.0, 42.0));
+        let (rotulo, ligado) = if ocupado { ("AGUARDE", false) } else { (q.botao, q.acao != Acao::Nada) };
+        if botao(ui, jogar, rotulo, Botao::Cheio, ligado).clicked() {
+            match q.acao {
+                Acao::Jogar => self.start(Act::Play),
+                Acao::Instalar => self.start(Act::Install),
+                Acao::Config => self.tela = Tela::Config,
+                Acao::Launcher => {
+                    if crate::auto::trocar_se_pronto(true) {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    } else {
+                        self.status = Some((
+                            false,
+                            "Não deu para trocar o launcher agora. Feche e abra de novo; se continuar, baixe o novo no site.".into(),
+                        ));
+                    }
+                }
+                Acao::Nada => {}
+            }
+        }
+        if botao(ui, config, "CONFIGURAR", Botao::Vazado, true).clicked() {
+            self.tela = Tela::Config;
+        }
+
+        // O recado: o que está em andamento, o resultado do último pedido ou um aviso do jogo.
+        let recado = Rect::from_min_max(pos2(x, jogar.bottom() + 10.0), pos2(x + larg, pe - 40.0));
+        let (texto, cor) = if let Some(busy) = self.busy {
+            let what = match busy {
+                Act::Play => "Preparando tudo e abrindo o jogo",
+                Act::Install => "Instalando",
+                Act::OpenMods => "Abrindo a pasta de mods",
+            };
+            let dots = ".".repeat(1 + (t * 3.0) as usize % 3);
+            let ultima = self.lines.last().map_or(String::new(), |l| format!("\n{}", cut_end(l, 78)));
+            (format!("{what}{dots}{ultima}"), AMBER)
+        } else if let Some((ok, texto)) = &self.status {
+            (texto.clone(), if *ok { GREEN } else { RED })
+        } else if let Some(Ok(s)) = &self.shown {
+            match (&s.problem, s.note) {
+                (Some(problema), _) => (problema.clone(), RED),
+                (None, Some(nota)) => (nota.to_owned(), AMBER),
+                (None, None) => (String::new(), DIM),
+            }
+        } else {
+            (String::new(), DIM)
+        };
+        if !texto.is_empty() {
+            let g = p.layout(texto, FontId::proportional(12.5), cor, larg);
+            p.with_clip_rect(recado).galley(recado.min, g, cor);
+        }
+
+        // O pé: os nossos endereços e as versões.
+        let fy = pe - 30.0;
+        let mut fx = x;
+        for (nome, endereco) in [("DISCORD", DISCORD), ("SITE", SITE)] {
+            let medida = p.layout_no_wrap(spaced(nome), forte(10.5), CREAM);
+            let area = Rect::from_min_size(pos2(fx, fy), medida.size()).expand2(vec2(5.0, 6.0));
+            let resp = ui
+                .interact(area, egui::Id::unique(("leonida-elo", nome)), Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            let cor = if resp.hovered() { ACCENT_HOT } else { CREAM.gamma_multiply(0.82) };
+            p.text(pos2(fx, fy), Align2::LEFT_TOP, spaced(nome), forte(10.5), cor);
+            p.line_segment(
+                [pos2(fx, area.bottom() - 3.0), pos2(fx + medida.size().x, area.bottom() - 3.0)],
+                Stroke::new(1.0, cor.gamma_multiply(if resp.hovered() { 0.9 } else { 0.35 })),
+            );
+            if resp.clicked() {
+                avisos::abrir(endereco);
+            }
+            fx += medida.size().x + 22.0;
+        }
+        let leonida = match &self.shown {
+            Some(Ok(s)) => s.leonida.as_ref().map(|(v, _)| v.clone()),
+            _ => None,
+        };
+        let versoes = match leonida {
+            Some(v) => format!("LAUNCHER {}  ·  LEONIDA RP {v}", env!("CARGO_PKG_VERSION")),
+            None => format!("LAUNCHER {}", env!("CARGO_PKG_VERSION")),
+        };
+        p.text(pos2(fx + 6.0, fy + 0.5), Align2::LEFT_TOP, spaced(&versoes), forte(9.5), DIM.gamma_multiply(0.8));
+        p.text(
+            pos2(full.right() - 20.0, pe - 16.0),
+            Align2::RIGHT_BOTTOM,
+            spaced("ARTE CONCEITUAL"),
+            forte(9.0),
+            DIM.gamma_multiply(0.7),
+        );
+    }
+
+    /// CONFIGURAR: o que é técnico. Os programas do jogo, as pastas e o registro.
     fn card(&mut self, ui: &mut Ui, t: f32) {
         let w = ui.available_width();
         ui.horizontal(|ui| {
@@ -641,25 +1209,20 @@ impl App {
         }
 
         let ready = matches!(&self.shown, Some(Ok(_))) && self.busy.is_none();
-        let can_start = ready
-            && self
-                .chosen
-                .and_then(|i| self.rows[i].family.as_ref().ok().copied())
-                .is_some_and(|f| f.start_verb().is_some());
-        let play = Rect::from_min_size(
-            pos2(rest.left(), buttons_y),
-            vec2(rest.width() * 0.44, 50.0),
+        let voltar = Rect::from_min_size(
+            pos2(rest.left(), buttons_y + 4.0),
+            vec2(rest.width() * 0.26, 42.0),
         );
         let install = Rect::from_min_size(
-            pos2(play.right() + 12.0, buttons_y + 4.0),
-            vec2(rest.width() * 0.29, 42.0),
+            pos2(voltar.right() + 12.0, buttons_y + 4.0),
+            vec2(rest.width() * 0.34, 42.0),
         );
         let mods = Rect::from_min_max(
             pos2(install.right() + 12.0, buttons_y + 4.0),
             pos2(rest.right(), buttons_y + 46.0),
         );
-        if botao(ui, play, "JOGAR", Botao::Cheio, can_start).clicked() {
-            self.start(Act::Play);
+        if botao(ui, voltar, "VOLTAR", Botao::Vazado, true).clicked() {
+            self.tela = Tela::Inicio;
         }
         if botao(ui, install, "SÓ INSTALAR", Botao::Vazado, ready).clicked() {
             self.start(Act::Install);
@@ -778,11 +1341,13 @@ fn botao(ui: &mut Ui, rect: Rect, text: &str, tipo: Botao, enabled: bool) -> Res
             let fundo = if hot { ACCENT_HOT } else { ACCENT };
             let (fundo, tinta) = if enabled { (fundo, INK) } else { (fundo.gamma_multiply(0.28), INK.gamma_multiply(0.85)) };
             p.rect_filled(rect, 2.0, fundo);
+            // Rótulo longo ("ATUALIZAR E JOGAR") em letra menor, para caber.
+            let letra = if text.chars().count() > 10 { 23.0 } else { 27.0 };
             p.text(
                 rect.center() + vec2(0.0, 1.0),
                 Align2::CENTER_CENTER,
                 spaced(text),
-                anton(27.0),
+                anton(letra),
                 tinta,
             );
         }
@@ -803,6 +1368,41 @@ fn botao(ui: &mut Ui, rect: Rect, text: &str, tipo: Botao, enabled: bool) -> Res
         }
     }
     resp
+}
+
+/// Minimizar e fechar, na barra própria.
+fn botao_da_janela(ui: &mut Ui, rect: Rect, fechar: bool) -> Response {
+    let resp = ui.interact(rect, egui::Id::unique(("leonida-janela", fechar)), Sense::click());
+    let p = ui.painter();
+    let quente = resp.hovered();
+    if quente {
+        p.rect_filled(
+            rect,
+            0.0,
+            if fechar { Color32::from_rgb(0xd8, 0x3b, 0x4b) } else { Color32::from_white_alpha(26) },
+        );
+    }
+    let c = rect.center();
+    let traco = Stroke::new(1.2, if quente { Color32::WHITE } else { DIM });
+    if fechar {
+        p.line_segment([c + vec2(-5.0, -5.0), c + vec2(5.0, 5.0)], traco);
+        p.line_segment([c + vec2(-5.0, 5.0), c + vec2(5.0, -5.0)], traco);
+    } else {
+        p.line_segment([c + vec2(-5.0, 3.0), c + vec2(5.0, 3.0)], traco);
+    }
+    resp
+}
+
+/// O selo ao lado do logo: uma bolinha e uma frase curta (o servidor).
+fn selo(p: &Painter, at: egui::Pos2, texto: &str, cor: Color32) {
+    let galley = p.layout_no_wrap(spaced(texto), forte(10.0), cor);
+    let r = Rect::from_min_size(at, galley.size() + vec2(36.0, 14.0));
+    p.rect_filled(r, 0.0, Color32::from_rgba_unmultiplied(24, 22, 28, 190));
+    p.rect_stroke(r, 0.0, Stroke::new(1.0, Color32::from_white_alpha(37)), StrokeKind::Inside);
+    let bola = pos2(r.left() + 13.0, r.center().y);
+    p.circle_filled(bola, 6.5, cor.gamma_multiply(0.22));
+    p.circle_filled(bola, 3.5, cor);
+    p.galley(pos2(r.left() + 25.0, r.top() + 7.0), galley, cor);
 }
 
 // ---- drawing ----
@@ -834,7 +1434,7 @@ fn hgrad(p: &Painter, r: Rect, stops: &[(f32, Color32)]) {
     p.add(Shape::mesh(m));
 }
 
-/// O fundo: a arte da capa do site cobrindo a janela, escurecida do lado do cartão.
+/// O fundo: a arte da capa do site cobrindo a janela, escurecida do lado do texto.
 fn backdrop(p: &Painter, r: Rect, arte: Option<&Arte>) {
     p.rect_filled(r, 0.0, BG);
     if let Some(a) = arte {
@@ -842,7 +1442,7 @@ fn backdrop(p: &Painter, r: Rect, arte: Option<&Arte>) {
         let (iw, ih) = (iw as f32, ih as f32);
         let s = (r.width() / iw).max(r.height() / ih);
         let (uw, uh) = (r.width() / (iw * s), r.height() / (ih * s));
-        // Presa à esquerda e ao alto: o que sobra da arte fica à direita do cartão.
+        // Presa à esquerda e ao alto: o que sobra da arte fica à direita do texto.
         p.image(
             a.capa.id(),
             r,
@@ -856,9 +1456,9 @@ fn backdrop(p: &Painter, r: Rect, arte: Option<&Arte>) {
         r,
         &[
             (0.0, sombra(0.97)),
-            (0.44, sombra(0.93)),
-            (0.62, sombra(0.60)),
-            (0.80, sombra(0.10)),
+            (0.42, sombra(0.94)),
+            (0.58, sombra(0.66)),
+            (0.80, sombra(0.12)),
             (1.0, sombra(0.04)),
         ],
     );
@@ -866,50 +1466,6 @@ fn backdrop(p: &Painter, r: Rect, arte: Option<&Arte>) {
     vgrad(p, base, Color32::TRANSPARENT, Color32::from_rgba_unmultiplied(16, 17, 23, 240));
     let alto = Rect::from_min_max(r.min, pos2(r.right(), r.top() + 110.0));
     vgrad(p, alto, Color32::from_rgba_unmultiplied(7, 8, 12, 150), Color32::TRANSPARENT);
-}
-
-/// O alto da janela: o logo, o selo do teste público e, no pé à direita, a nota da arte.
-fn title(p: &Painter, r: Rect, arte: Option<&Arte>) {
-    let at = pos2(r.left() + 24.0, r.top() + 8.0);
-    let x = match arte {
-        Some(a) => {
-            let logo = Rect::from_min_size(at, vec2(208.0, 104.0));
-            p.image(
-                a.logo.id(),
-                logo,
-                Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
-                Color32::WHITE,
-            );
-            logo.right() + 20.0
-        }
-        None => {
-            p.text(at + vec2(6.0, 22.0), Align2::LEFT_TOP, "LEONIDA RP", anton(52.0), CREAM);
-            at.x + 268.0
-        }
-    };
-    let cor = Color32::from_rgb(0xf8, 0xd1, 0xa9);
-    let galley = p.layout_no_wrap(spaced("TESTE PÚBLICO ABERTO"), forte(10.0), cor);
-    let selo = Rect::from_min_size(pos2(x, r.top() + 36.0), galley.size() + vec2(36.0, 14.0));
-    p.rect_filled(selo, 0.0, Color32::from_rgba_unmultiplied(24, 22, 28, 175));
-    p.rect_stroke(selo, 0.0, Stroke::new(1.0, Color32::from_white_alpha(37)), StrokeKind::Inside);
-    let bola = pos2(selo.left() + 13.0, selo.center().y);
-    p.circle_filled(bola, 6.5, Color32::from_rgba_unmultiplied(255, 155, 91, 50));
-    p.circle_filled(bola, 3.5, Color32::from_rgb(0xff, 0xba, 0x76));
-    p.galley(pos2(selo.left() + 25.0, selo.top() + 7.0), galley, cor);
-    p.text(
-        pos2(x + 1.0, selo.bottom() + 10.0),
-        Align2::LEFT_TOP,
-        spaced("GTA VI  ·  ROLEPLAY BRASIL"),
-        forte(10.0),
-        DIM,
-    );
-    p.text(
-        pos2(r.right() - 22.0, r.bottom() - 14.0),
-        Align2::RIGHT_BOTTOM,
-        spaced(&format!("ARTE CONCEITUAL  ·  LAUNCHER {}", env!("CARGO_PKG_VERSION"))),
-        forte(9.0),
-        DIM.gamma_multiply(0.8),
-    );
 }
 
 // ---- text ----
@@ -927,7 +1483,7 @@ fn traduz(s: &str) -> String {
         ("Could not start the runner: ", "Não deu para abrir o jogo: "),
         ("Started through the VODKA launcher (Quick Play), with your VODKA settings. Startup errors: ", "Aberto pelo launcher do VODKA (Quick Play), com as suas configurações. Erros de início em: "),
         ("Runner started with the bundled FasterMP host. Startup errors: ", "Jogo aberto com o FasterMP. Erros de início em: "),
-        (" is still running: close the game, then press PLAY. INSTALL works with it open, but the new build only goes in at the next PLAY or INSTALL with the game closed.", " ainda está aberto: feche o jogo e aperte JOGAR. O SÓ INSTALAR funciona com ele aberto, mas a versão nova só entra no próximo JOGAR ou SÓ INSTALAR com o jogo fechado."),
+        (" is still running: close the game, then press PLAY. INSTALL works with it open, but the new build only goes in at the next PLAY or INSTALL with the game closed.", " ainda está aberto: feche o jogo e aperte o botão de novo."),
         (" is running: nothing changes in the running game. Press PLAY or INSTALL here after closing it to finish.", " está aberto: nada muda no jogo aberto. Depois de fechar, aperte JOGAR ou SÓ INSTALAR aqui para terminar."),
         ("FasterMP is installed in this runner's mods folder.", "FasterMP instalado na pasta de mods deste programa."),
         ("FasterMP is installed. You can start the game from your usual launcher too; press F8 in game for FasterMP.", "FasterMP instalado. Você também pode abrir o jogo pelo seu launcher de sempre; no jogo, F8 abre o FasterMP."),
@@ -1011,6 +1567,47 @@ mod tests {
         assert_eq!(traduz("FasterMP build 196 is up to date."), "FasterMP build 196 está em dia.");
         assert_eq!(traduz("uma linha nossa"), "uma linha nossa");
         assert_eq!(de_onde("the VODKA launcher"), "do launcher do VODKA");
-        assert!(pixels(CAPA).is_some() && pixels(LOGO).is_some() && pixels(ICONE).is_some());
+        assert!(pixels(CAPA).is_some() && pixels(LOGO).is_some());
+        assert_eq!(pixels(ICONE).map(|(t, _)| t), Some([256, 256]));
+    }
+
+    // LEONIDA 20/12 (0.2.5): a tela de início mostra uma situação por vez, da mais urgente.
+    #[test]
+    fn a_situacao_mais_urgente_ganha() {
+        let pronto = Some(Ok((true, true)));
+        let v = |s: &str| Some(s.to_owned());
+        assert_eq!(situacao(None, false, None, false, pronto.clone()), Situacao::Pronto);
+        assert_eq!(situacao(None, false, v("0.11.5"), false, pronto.clone()), Situacao::Atualizar("0.11.5".into()));
+        assert_eq!(situacao(None, true, v("0.11.5"), false, pronto.clone()), Situacao::Jogando(v("0.11.5")));
+        assert_eq!(situacao(None, true, None, false, None), Situacao::Jogando(None));
+        assert_eq!(situacao(v("0.2.6"), true, v("0.11.5"), false, pronto), Situacao::Launcher("0.2.6".into()));
+        assert_eq!(situacao(None, false, v("0.11.5"), false, Some(Ok((false, true)))), Situacao::Instalar);
+        assert_eq!(situacao(None, false, None, false, Some(Ok((true, false)))), Situacao::SoInstalar);
+        assert_eq!(situacao(None, false, None, true, None), Situacao::Procurando);
+        assert!(matches!(situacao(None, false, None, false, None), Situacao::SemJogo(_)));
+        assert_eq!(situacao(None, false, None, false, Some(Err("x".into()))), Situacao::SemJogo("x".into()));
+        // O botão de cada situação: com o jogo aberto não há o que apertar.
+        assert!(quadro(&Situacao::Pronto).acao == Acao::Jogar && quadro(&Situacao::Jogando(None)).acao == Acao::Nada);
+        assert!(quadro(&Situacao::Launcher("1".into())).acao == Acao::Launcher);
+    }
+
+    #[test]
+    fn a_caixa_do_discord_grava_o_que_o_jogo_le() {
+        let t = tempfile::tempdir().unwrap();
+        let dados = t.path().join("larp/mods-data/sixm");
+        assert!(!discord_ligado(&dados));
+        discord_gravar(&dados, true).unwrap();
+        assert!(discord_ligado(&dados));
+        assert_eq!(std::fs::read_to_string(dados.join("discord-servers.txt")).unwrap(), "on");
+        // Quem nunca mexeu no Discord do FasterMP continua sem o arquivo geral (ligado de fábrica).
+        assert!(!dados.join("discord.txt").exists());
+        discord_gravar(&dados, false).unwrap();
+        assert!(!discord_ligado(&dados));
+        // Quem tinha desligado tudo e marca a caixa: volta a mostrar.
+        std::fs::write(dados.join("discord.txt"), "off").unwrap();
+        discord_gravar(&dados, false).unwrap();
+        assert_eq!(std::fs::read_to_string(dados.join("discord.txt")).unwrap(), "off");
+        discord_gravar(&dados, true).unwrap();
+        assert_eq!(std::fs::read_to_string(dados.join("discord.txt")).unwrap(), "on");
     }
 }

@@ -53,6 +53,23 @@ fn ultima(agente: &ureq::Agent) -> Result<(Versao, Vec<u8>), String> {
     Ok((v, json))
 }
 
+/// LEONIDA 20/12 (0.2.5): a versão instalada em `<mods>\sixm-mods` (a do registro, se o arquivo
+/// ainda é o que o registro diz).
+pub fn instalada(mods: &Path) -> Option<(String, u32)> {
+    let pasta = mods.join("sixm-mods");
+    let hash = sha256_hex(&std::fs::read(pasta.join(NOME)).ok()?);
+    let v: Versao = serde_json::from_slice(&std::fs::read(pasta.join(".leonida-launcher.json")).ok()?).ok()?;
+    (v.sha256 == hash).then_some((v.versao, v.build))
+}
+
+/// A versão do último release, se é mais nova que a instalada: para a janela avisar. Não baixa
+/// nem troca nada.
+pub fn mais_nova(mods: &Path) -> Result<Option<String>, String> {
+    let agente: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(20))).build().into();
+    let (v, _) = ultima(&agente)?;
+    Ok((v.build > instalada(mods).map_or(0, |(_, b)| b)).then_some(v.versao))
+}
+
 /// Instala ou atualiza o programa do Leonida RP em `<mods>\sixm-mods`, onde o FasterMP
 /// carrega os mods nativos. Sem internet e já com uma versão conferida, segue com ela.
 pub fn instalar(mods: &Path, jogo_aberto: impl Fn() -> Result<bool, String>) -> Result<(), String> {
@@ -101,4 +118,33 @@ pub fn instalar(mods: &Path, jogo_aberto: impl Fn() -> Result<bool, String>) -> 
     super::atomic(&estado, &registro).map_err(|e| format!("Instalado, mas o registro da versão não foi gravado: {e}"))?;
     crate::say!("Programa do Leonida RP {} conferido e instalado.", v.versao);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // LEONIDA 20/12 (0.2.5): precisa da internet (o release de verdade); rodar com --ignored.
+    #[test]
+    #[ignore]
+    fn sem_nada_instalado_o_release_e_mais_novo() {
+        let t = tempfile::tempdir().unwrap();
+        assert_eq!(instalada(t.path()), None);
+        let nova = mais_nova(t.path()).unwrap();
+        assert!(nova.is_some_and(|v| v.split('.').count() == 3));
+    }
+
+    #[test]
+    fn a_instalada_e_a_do_registro_se_o_arquivo_confere() {
+        let t = tempfile::tempdir().unwrap();
+        let pasta = t.path().join("sixm-mods");
+        std::fs::create_dir_all(&pasta).unwrap();
+        std::fs::write(pasta.join(NOME), b"MZ de teste").unwrap();
+        let registro = |sha: &str| format!(r#"{{"versao":"0.11.4","build":1104,"sha256":"{sha}"}}"#);
+        std::fs::write(pasta.join(".leonida-launcher.json"), registro(&sha256_hex(b"MZ de teste"))).unwrap();
+        assert_eq!(instalada(t.path()), Some(("0.11.4".into(), 1104)));
+        // Arquivo trocado por fora: o registro não vale mais.
+        std::fs::write(pasta.join(NOME), b"MZ outro").unwrap();
+        assert_eq!(instalada(t.path()), None);
+    }
 }

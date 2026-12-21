@@ -73,7 +73,36 @@ pub fn comecar() {
     });
 }
 
+/// LEONIDA 20/12 (0.2.5): a versão do launcher novo que já está conferida, esperando a troca.
+pub fn esperando() -> Option<String> {
+    PRONTO.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref().map(|(_, v)| v.clone())
+}
+
+/// A janela fica aberta por horas: confere de novo de tempos em tempos. Sem barulho se não
+/// deu (a próxima volta tenta outra vez).
+pub fn conferir_de_novo() {
+    if esperando().is_some() || std::env::var_os("LEONIDA_SEM_AUTO").is_some() {
+        return;
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        let _ = procurar(&exe);
+    }
+}
+
+/// Uma procura por vez: a do começo pode ainda estar baixando quando a janela confere de novo.
+static PROCURANDO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn procurar(exe: &Path) -> Result<(), String> {
+    use std::sync::atomic::Ordering;
+    if PROCURANDO.swap(true, Ordering::SeqCst) {
+        return Ok(());
+    }
+    let r = procurar_uma(exe);
+    PROCURANDO.store(false, Ordering::SeqCst);
+    r
+}
+
+fn procurar_uma(exe: &Path) -> Result<(), String> {
     let agente: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(300))).build().into();
     let json = baixar(&agente, "launcher.json", MAIOR_TEXTO)?;
     let sig = String::from_utf8(baixar(&agente, "launcher.json.sig", MAIOR_TEXTO)?).map_err(|_| "assinatura ilegível".to_owned())?;

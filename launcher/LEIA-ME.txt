@@ -7,15 +7,19 @@ as assinaturas e mantém os dois atualizados.
 
 1. Extraia este zip (botão direito, "Extrair tudo") e abra a pasta extraída.
 2. Feche o jogo e o programa que abre o jogo, se estiverem abertos.
-3. Abra "Launcher Leonida RP.exe". Ele procura neste PC o programa que abre
-   o seu jogo (LarpCity, VODKA e outros). Escolha o seu e aperte JOGAR.
-   Se não achar, aperte "+ Adicionar" e escolha o programa.
+3. Abra "Launcher Leonida RP.exe" e aperte JOGAR. Ele acha sozinho neste PC
+   o programa que abre o seu jogo (LarpCity, VODKA e outros). Se não achar,
+   aperte CONFIGURAR, depois "+ Adicionar", e escolha o programa.
 4. No jogo, aperte F8, escolha Leonida RP Brasil e entre. Na primeira vez,
    ligue a sua conta ao Discord com o código que aparece na tela.
 
 Jogue sempre pelo launcher: é ele que atualiza o programa da cidade. Sem o
 programa, o servidor não deixa entrar. O launcher também se atualiza sozinho:
 quando houver versão nova, ele baixa, confere e reabre.
+
+Pode deixar o launcher aberto enquanto joga: ele mostra se o servidor está no
+ar e apita quando sai atualização. Para o seu Discord mostrar que você está
+no Leonida RP, marque a caixa "Mostrar o Leonida RP no meu Discord".
 
 SE O LAUNCHER NÃO ABRIR: o Windows bloqueia na primeira vez todo programa
 baixado que ainda não tem certificado de editor.
