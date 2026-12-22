@@ -4,6 +4,7 @@ mod leonida; // LEONIDA 20/12: o programa do Leonida RP (plano 010)
 mod auto; // LEONIDA 20/12: o launcher se atualiza sozinho (plano 010, fase 3)
 #[cfg(windows)]
 mod avisos; // LEONIDA 20/12 (0.2.5): o que a janela confere em segundo plano
+mod entrar; // LEONIDA 21/12 (plano 030): depois do JOGAR, entra sozinho no Leonida RP Brasil
 #[cfg(windows)]
 mod gui;
 mod portable_host;
@@ -44,6 +45,16 @@ use std::{
 const RELEASE_KEY: &str = "4ff860b1fac61cad8bddc5d74929ec740df2a81506e20d71ad8309efe26e0377";
 const JSON_LIMIT: u64 = 1024 * 1024;
 const DLL_LIMIT: u64 = 64 * 1024 * 1024;
+/// LEONIDA 22/12 (launcher 0.2.7): desde 22/12 o GitHub do FasterMP responde 451 (bloqueado) e o
+/// jogo não troca mais de build sozinho. O release `fastermp` do nosso repositório leva os arquivos
+/// OFICIAIS do build em que o nosso servidor roda (update.json e update.sig como o FasterMP os
+/// assinou, e o sixm.dll): a assinatura é conferida com a mesma chave do FasterMP (`RELEASE_KEY`),
+/// então nada muda na confiança. `LEONIDA_FASTERMP_DE` troca o endereço (testes).
+const FASTERMP_LEONIDA: &str = "https://github.com/tangoplaybr/leonida-launcher/releases/download/fastermp";
+
+fn fastermp_de() -> String {
+    std::env::var("LEONIDA_FASTERMP_DE").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| FASTERMP_LEONIDA.to_owned())
+}
 
 #[derive(Clone, Default, Deserialize, Serialize)]
 struct Profile {
@@ -777,10 +788,9 @@ fn update(mods: &Path, host_dir: &Path, live: bool) -> Result<(), String> {
     // The game changed FasterMP to the build of the server the player plays on
     // (a server can let in only its own): the latest release would only be
     // changed back at the next join. Install takes the note away first.
-    if let Some(build) = target.is_file().then(|| larp_net::same_build::pinned(mods)).flatten() {
-        say!("The server you play on runs FasterMP build {build}: FasterMP is left as it is, not replaced by the latest release. Run the launcher with --install-only to put the latest release in.");
-        return Ok(());
-    }
+    // LEONIDA 22/12 (0.2.7): a nota só vale se o nosso release não responder: ele leva o build
+    // do NOSSO servidor, que é o que importa aqui (e o jogo já não troca sozinho).
+    let pino = target.is_file().then(|| larp_net::same_build::pinned(mods)).flatten();
     // A verified build that couldn't go in last time (the old file was held,
     // or the game was running).
     if let Ok(m) = json::<State>(&state) {
@@ -804,16 +814,27 @@ fn update(mods: &Path, host_dir: &Path, live: bool) -> Result<(), String> {
     let have = known.as_ref().map_or(0, |m| m.build);
     say!("Checking the signed FasterMP release...");
     let extras = Extras { host_receipts: Some(mods), ..Extras::default() };
-    let offer = match check_with(FROM, RELEASE_KEY, have, None, extras).map_err(|e| e.message) {
+    let nosso = check_with(&fastermp_de(), RELEASE_KEY, have, None, Extras { host_receipts: Some(mods), ..Extras::default() }).map_err(|e| e.message);
+    let offer = match nosso {
         Ok(r) => r.asset,
-        Err(e) if have > 0 => {
-            say!("Update unavailable ({e}); keeping verified FasterMP build {have}.");
-            return Ok(());
-        }
         Err(e) => {
-            return Err(format!(
-                "Could not verify the FasterMP download: {e}. No DLL was changed."
-            ));
+            say!("FasterMP do Leonida RP indisponível ({e}); tentando o release oficial.");
+            if let Some(build) = pino {
+                say!("The server you play on runs FasterMP build {build}: FasterMP is left as it is, not replaced by the latest release. Run the launcher with --install-only to put the latest release in.");
+                return Ok(());
+            }
+            match check_with(FROM, RELEASE_KEY, have, None, extras).map_err(|e| e.message) {
+                Ok(r) => r.asset,
+                Err(e) if have > 0 => {
+                    say!("Update unavailable ({e}); keeping verified FasterMP build {have}.");
+                    return Ok(());
+                }
+                Err(e) => {
+                    return Err(format!(
+                        "Could not verify the FasterMP download: {e}. No DLL was changed."
+                    ));
+                }
+            }
         }
     };
     let Some((build, dll)) = offer else {
@@ -837,6 +858,8 @@ fn update(mods: &Path, host_dir: &Path, live: bool) -> Result<(), String> {
     }
     // Written also when the file waits, so the next start knows it as verified.
     write_state(&state, &State { build, sha256, host_sha256: None })?;
+    // LEONIDA 22/12 (0.2.7): fica neste build, o do nosso servidor.
+    let _ = larp_net::same_build::pin(mods, build);
     if put_now == Put::NextStart && live {
         say!("FasterMP build {build} is downloaded and verified. The game is running, so sixm.dll is left as it is: the new build (with its host) goes in the next time you press PLAY or INSTALL here with the game closed.");
         return Ok(());
@@ -1604,6 +1627,9 @@ mod tests {
         let dll = mods.join("sixm.dll");
         fs::write(&dll, b"The server's build").unwrap();
         larp_net::same_build::pin(&mods, 200).unwrap();
+        // LEONIDA 22/12: com o release do Leonida RP fora do ar, vale a nota do servidor.
+        // SAFETY: só este teste usa a variável.
+        unsafe { std::env::set_var("LEONIDA_FASTERMP_DE", "http://127.0.0.1:9/nada") };
         // Nothing is asked of the release page, and nothing is installed.
         update(&mods, &mods, false).unwrap();
         assert_eq!(fs::read(&dll).unwrap(), b"The server's build");

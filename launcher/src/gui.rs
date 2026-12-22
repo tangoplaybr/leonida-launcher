@@ -570,6 +570,15 @@ impl App {
                 if what != Act::OpenMods {
                     describe(&sel);
                 }
+                // LEONIDA 21/12 (plano 030): antes de abrir o jogo, o nosso servidor vira o "último"
+                // do FasterMP, e o jogo entra nele sozinho quando a cidade carregar.
+                if what == Act::Play {
+                    match crate::entrar::preparar(&sel.local.join("larp")) {
+                        Ok(true) => crate::say!("Leonida RP Brasil escolhido para entrar ao abrir o jogo."),
+                        Ok(false) => {}
+                        Err(e) => crate::say!("Entrada direta no Leonida RP: {e}. No jogo, use o F8."),
+                    }
+                }
                 act(&sel, what)
             });
             let _ = tx.send(Msg::Done(what, r));
@@ -622,7 +631,7 @@ impl App {
                             avisos::instalou();
                             (
                                 true,
-                                "O jogo está abrindo. No jogo, aperte F8 e entre no Leonida RP Brasil. O launcher fica aberto e apita quando sair atualização.".into(),
+                                "O jogo está abrindo e entra sozinho no Leonida RP Brasil quando a cidade carregar. Se não entrar, aperte F8 no jogo. O launcher fica aberto e apita quando sair atualização.".into(),
                             )
                         }
                         Ok(()) if what == Act::Install => {

@@ -22,7 +22,7 @@ pub const TITULO: &str = "Launcher Leonida RP";
 /// A classe das janelas do winit, a biblioteca de janela do eframe.
 const CLASSE: &str = "Window Class";
 /// A chave pública do servidor do Leonida RP na lista do FasterMP (pública: a lista mostra).
-const CHAVE_DO_SERVIDOR: &str = "0d66ba80c9f6dd77cfb7fe5e5c384f9ab21bf4fd74a500bffa60a0e0053ec6ae";
+pub(crate) const CHAVE_DO_SERVIDOR: &str = "0d66ba80c9f6dd77cfb7fe5e5c384f9ab21bf4fd74a500bffa60a0e0053ec6ae";
 /// Reserva, se a chave do servidor mudar um dia: o nome na lista.
 const NOME_DO_SERVIDOR: &str = "leonida rp brasil";
 /// Sem sinal do servidor por mais que isto, a lista ainda o mostra, mas ele não está no ar.
